@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="robots" content="index, follow">
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="日比谷駅2番線の発車メロディ「公園日和」の再現ができます！">
+  <meta name="description" content="日比谷駅2番線の発車メロディ「ゴジラのテーマ verB」の再現ができます！">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="icon" href="https://raw.githubusercontent.com/ssmn93/depart-melody/main/picture/e233yo.png" />
   <link rel="stylesheet" href="hibiya.css">
   <meta property="og:image" content="https://github.com/ssmn93/depart-melody/blob/main/picture/ad.png?raw=true">
-  <meta property="og:description" content="日比谷駅2番線の発車メロディ「公園日和」の再現ができます！">
-  <meta property="og:title" content="日比谷駅2番線「公園日和」｜どこでもステーションベル">
+  <meta property="og:description" content="日比谷駅2番線の発車メロディ「ゴジラのテーマ verB」の再現ができます！">
+  <meta property="og:title" content="日比谷駅2番線「ゴジラのテーマ verB」｜どこでもステーションベル">
   <meta property="og:url" content="https://dkst.net">
   <meta name="twitter:card" content="summary_large_image">
-  <meta property="og:site_name" content="日比谷駅2番線「公園日和」｜どこでもステーションベル">
-  <title>日比谷駅2番線「公園日和」｜どこでもステーションベル</title>
+  <meta property="og:site_name" content="日比谷駅2番線「ゴジラのテーマ verB」｜どこでもステーションベル">
+  <title>日比谷駅2番線「ゴジラのテーマ verB」｜どこでもステーションベル</title>
 </head>
 <body>
   <header>
@@ -58,7 +58,7 @@
           </g> 
             <circle class="button" id="onButton" cx="480" cy="373" r="122" fill="#fbf1e8" stroke="#000000" stroke-width="1.0"/>
         </svg>
-    <audio id="melody" src="https://raw.githubusercontent.com/ssmn93/dokobell_melody/main/%E5%85%AC%E5%9C%92%E6%97%A5%E5%92%8C.mp3"></audio>
+    <audio id="melody" src="https://raw.githubusercontent.com/ssmn93/dokobell_melody/main/ゴジラのテーマ%20verB_日比谷2番.mp3"></audio>
 <!--     <audio id="tojime" src="https://raw.githubusercontent.com/ssmn93/dokobell_melody/main/%E6%88%B8%E9%96%89%E6%94%BE%E9%80%81_%E7%94%B7%E5%A3%B03%E7%95%AA.mp3"></audio> -->
     <audio id="button" src="https://raw.githubusercontent.com/ssmn93/dokobell_melody/main/button.mp3"></audio>
       
@@ -66,13 +66,16 @@
       <div class="arrange">
         <div class="content">
           
-          <h1>日比谷駅 2番線「公園日和」</h1>
+          <h1>日比谷駅 2番線「ゴジラのテーマ verB」</h1>
           <p>収録駅:日比谷駅2番線</p>
           <p>スピーカー:BOSE天井型</p>
           
-          
-          <label><input type="checkbox" id="buttonon">ボタン音オフ</label>
         </div>
+        <label  style="margin-left: 20px;"><input type="checkbox" id="buttonon">ボタン音オフ</label>
+        <select name="change" id="change" onchange="location.href=value;">
+          <option value="hibiya_2.html">ゴジラのテーマ verB</option>
+          <option value="hibiya_2_o1.html">公園日和</option>
+        </select>
       </div>
     
     <script>
