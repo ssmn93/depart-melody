@@ -366,7 +366,8 @@
   <script>
 (() => {
 'use strict';
-const $ = id => document.getElementById(id);
+let railPipDoc = null;   // ベルスイッチをPiPウィンドウへ移している間の、そのウィンドウのdocument
+const $ = id => document.getElementById(id) || (railPipDoc && railPipDoc.getElementById(id));   // PiPへ移した要素（ベルスイッチ・次駅の表示など）も見つかるようにする
 const HEX = /^#[0-9a-f]{6}$/i;
 const SIL = 'https://raw.githubusercontent.com/ssmn93/dokobell_melody/main/無音.mp3';
 const rid = () => Math.random().toString(36).slice(2, 10);
@@ -2686,10 +2687,11 @@ else startCompass();
     if (!win) return;
     const w = win; win = null;
     relayout = () => {};
+    if (ph) { ph.replaceWith(sw); ph = null; }   // ベルスイッチを先にページへ戻してから、PiPのdocumentの参照を外す
+    railPipDoc = null;
     if (mo) mo.disconnect();
     if (mo2) mo2.disconnect();
     mo = mo2 = null; curBox = null;
-    if (ph) { ph.replaceWith(sw); ph = null; }
     if (ctl && ctlMoved) { ctlMoved = false; ctl.classList.remove('bpip-ctl'); mapEl.appendChild(ctl); }
     if (mapIn) {
       mapIn = false;
@@ -2713,7 +2715,7 @@ else startCompass();
     try {
       const withMap = chkMap.checked;
       const w = await dp.requestWindow({ width: withMap ? 780 : 300, height: 420 });
-      win = w; autoOpened = mode === 'auto';
+      win = w; autoOpened = mode === 'auto'; railPipDoc = w.document;
       document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {   // ベルスイッチ・ボタン・地図の見た目を今のままにするため、ページのスタイルを写す
         if (n.tagName === 'LINK') { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = n.href; l.onload = () => relayout(); w.document.head.appendChild(l); }
         else w.document.head.appendChild(n.cloneNode(true));
