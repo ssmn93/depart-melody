@@ -2612,18 +2612,26 @@ else startCompass();
   const CSS = [
     'html,body{margin:0 !important;padding:0 !important;height:100%;background:#ffffff}',
     'body{display:flex}',
-    '.bpip-l{flex:0 0 36%;min-width:210px;max-width:300px;box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:6px}',
-    '.bpip-l.solo{flex:1 1 auto;max-width:none}',
-    '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:6px}',   // 縦に中央揃え（はみ出したときは上から見られる）
-    '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:4px}',
-    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:36px;padding:0 4px;font-size:13px;white-space:nowrap}',
-    '.bpip-cur{font-size:13px;font-weight:700;line-height:1.4;text-align:center;color:#222222;word-break:break-all}',
+    '.bpip-l{flex:0 0 36%;min-width:calc(150px*var(--u,1));box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:calc(6px*var(--u,1))}',
+    '.bpip-l.solo{flex:1 1 auto}',
+    '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:calc(6px*var(--u,1))}',   // 縦に中央揃え（はみ出したときは上から見られる）
+    '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:calc(4px*var(--u,1))}',
+    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:calc(36px*var(--u,1));padding:0 calc(4px*var(--u,1));font-size:calc(13px*var(--u,1));white-space:nowrap}',
+    '.bpip-cur{font-size:calc(13px*var(--u,1));font-weight:700;line-height:1.4;text-align:center;color:#222222;word-break:break-all}',
     '.bpip-l #sw{margin:0 !important}',
-    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important}',
+    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;max-height:calc(100vh - 140px*var(--u,1)) !important}',
     '.bpip-r{flex:1 1 auto;min-width:0;position:relative}',
     '#railmap.bpip-map{position:absolute !important;left:0;top:0;right:0;bottom:0;width:auto !important;height:auto !important;min-height:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;touch-action:none}',
     '#railmap.bpip-map .rm-rz,#railmap.bpip-map .rm-move{display:none !important}',
-    '#railmap.bpip-map .leaflet-marker-icon{pointer-events:none !important}'
+    '#railmap.bpip-map .leaflet-marker-icon{pointer-events:none !important}',
+    // 地図内のボタン類も、PiPの大きさに合わせて拡大・縮小する
+    '#railmap.bpip-map .rm-mctl{top:calc(12px*var(--u,1)) !important;left:calc(12px*var(--u,1)) !important;right:calc(12px*var(--u,1)) !important;gap:calc(5px*var(--u,1)) !important}',
+    '#railmap.bpip-map .rm-mctl button{min-width:calc(44px*var(--u,1)) !important;height:calc(44px*var(--u,1)) !important;font-size:calc(13px*var(--u,1)) !important}',
+    '#railmap.bpip-map .rm-mctl .rm-mclose{font-size:calc(20px*var(--u,1)) !important}',
+    '#railmap.bpip-map .leaflet-top .leaflet-control{margin-top:calc(64px*var(--u,1)) !important}',
+    '#railmap.bpip-map .leaflet-control-zoom a{width:calc(40px*var(--u,1)) !important;height:calc(40px*var(--u,1)) !important;line-height:calc(40px*var(--u,1)) !important;font-size:calc(24px*var(--u,1)) !important}',
+    '#railmap.bpip-map .rm-mspeed{top:calc(64px*var(--u,1)) !important;font-size:calc(13px*var(--u,1)) !important}',
+    '#railmap.bpip-map .leaflet-control-attribution{font-size:calc(10px*var(--u,1)) !important}'
   ].join('\n');
   const syncCur = () => { if (curBox) curBox.textContent = cur.textContent || '現在: 未選択'; };
   const note = t => { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'font-size:13px;color:#555566;padding:8px 0'; return d; };
@@ -2714,7 +2722,14 @@ else startCompass();
         map.invalidateSize(); setTimeout(() => map.invalidateSize(), 50);
       }
       w.addEventListener('pagehide', closeAll);
-      w.addEventListener('resize', () => map.invalidateSize());
+      // PiPの大きさに合わせて、ボタン・文字・地図内のボタンの大きさを変える（基準は幅780×高さ420、ベルスイッチのみのときは幅300）
+      const fit = () => {
+        const u = Math.max(0.55, Math.min(2.2, Math.min(w.innerWidth / (withMap ? 780 : 300), w.innerHeight / 420)));
+        d.documentElement.style.setProperty('--u', u.toFixed(3));
+        map.invalidateSize();
+      };
+      w.addEventListener('resize', fit);
+      fit();
       d.addEventListener('pointerdown', () => { if (actx && actx.state === 'suspended') actx.resume(); }, { passive: true });
       mo = new MutationObserver(syncCur);
       mo.observe(cur, { childList: true, characterData: true, subtree: true });
