@@ -2747,20 +2747,20 @@ else startCompass();
       // 窓が小さくてはみ出すときは、受信・追跡・駅名 → 前駅・次駅 → 現在駅・次駅の表示、の順に隠す（ベルスイッチの図が小さくなりすぎないようにする）
       const MIN_SW = 110;
       const swSvg = () => [$('jr_svg'), $('metro_svg')].find(x => x && x.getClientRects().length);
-      const avail = () => {   // ベルスイッチの図に使える高さ（図が出ていないときは、収まるなら無限大）
+      const meas = () => {   // はみ出し量（over）と、ベルスイッチの図の高さ（h）
         left.style.setProperty('--svh', 'none');
-        const over = left.scrollHeight - left.clientHeight, sv = sw.hidden ? null : swSvg();
-        return sv ? sv.getBoundingClientRect().height - over : (over > 0 ? -1 : Infinity);
+        const over = Math.max(0, left.scrollHeight - left.clientHeight), sv = sw.hidden ? null : swSvg();
+        return { over, sv, h: sv ? sv.getBoundingClientRect().height : 0 };
       };
+      const fits = m => m.over <= 0 || (!!m.sv && m.h - m.over >= MIN_SW);   // はみ出していなければ隠さない。はみ出すときは、図を最小の高さ以上に保てるかで判断する
       const layout = () => {
         raf = 0;
         if (win !== w) return;
         const cl = left.classList;
         cl.remove('hide-ctl', 'hide-btn', 'hide-text');
-        let a = avail();
-        for (const c of ['hide-ctl', 'hide-btn', 'hide-text']) { if (a >= MIN_SW) break; cl.add(c); a = avail(); }
-        const sv = sw.hidden ? null : swSvg();
-        if (sv && a < sv.getBoundingClientRect().height) left.style.setProperty('--svh', Math.max(60, Math.floor(a)) + 'px');   // 最後はベルスイッチだけ。それでも高さが足りなければ図を縮める
+        let m = meas();
+        for (const c of ['hide-ctl', 'hide-btn', 'hide-text']) { if (fits(m)) break; cl.add(c); m = meas(); }
+        if (m.sv && m.over > 0) left.style.setProperty('--svh', Math.max(60, Math.floor(m.h - m.over)) + 'px');   // 最後はベルスイッチだけ。それでも高さが足りなければ図を縮める
       };
       relayout = () => { if (!raf) raf = w.requestAnimationFrame(layout); };
       // PiPの大きさに合わせて、ボタン・文字・地図内のボタンの大きさを変える（基準は幅780×高さ420、ベルスイッチのみのときは幅300）
