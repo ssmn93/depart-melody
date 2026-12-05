@@ -1920,13 +1920,16 @@ $('forceReceiveBtn').onclick = async () => {
   if (cur) startAuto();
 };
 // 前駅・次駅：選んだ停車駅（使用ホームを選んだ駅）の並びの中で、いまの駅の前後へ進む
+// 警告の表示：ふだんは alert。PiPのボタンから操作したときは、PiP内に表示する（隠れたページのalertは処理を止めてしまい、PiPが無反応に見えるため）
+let railSay = null;
+const say = m => railSay ? railSay(m) : alert(m);
 async function stepStop(d) {
   const cs = candidates();
-  if (!cs.length) { alert('停車駅・使用ホームを選択してください。'); return; }
+  if (!cs.length) { say('停車駅・使用ホームを選択してください。'); return; }
   const i = cur ? cs.findIndex(c => c.s === cur.s) : -1;
-  if (i < 0 && d < 0) { alert('現在の駅が分かりません。先に「強制受信」を押すか、駅を開いてください。'); return; }
+  if (i < 0 && d < 0) { say('現在の駅が分かりません。先に「強制受信」を押すか、駅を開いてください。'); return; }
   const n = i < 0 ? 0 : i + d;   // まだ駅を開いていないときの「次駅」は、先頭の駅
-  if (n < 0 || n >= cs.length) { alert(d < 0 ? 'これより前の駅はありません。' : 'これより先の駅はありません。'); return; }
+  if (n < 0 || n >= cs.length) { say(d < 0 ? 'これより前の駅はありません。' : 'これより先の駅はありません。'); return; }
   await show(cs[n].s, cs[n].q, true);
   lastSw = Date.now() + 8000;   // 手動で進めた直後は、自動判定で元の駅に戻らないよう、少しの間（約10秒）自動切り替えを止める
   if (!$('placeoff').checked) startAuto();
@@ -2624,6 +2627,7 @@ else startCompass();
     '.bpip-cur .h{display:flex;flex-wrap:wrap;justify-content:center;column-gap:6px;color:#1f2d36;font-weight:700}',
     '.bpip-cur .h span{white-space:nowrap}',
     '.bpip-cur .h .no{color:#444444;font-weight:500}',
+    '.bpip-msg{font-size:12px;color:#b00020;text-align:center;line-height:1.3}',
     '.bpip-hint{font-size:12px;color:#555566;text-align:center;line-height:1.5;padding:8px 4px}',
     '.bpip-l #sw{margin:0 !important}',
     '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;padding-top:0 !important;max-height:var(--svh,none) !important}',
@@ -2717,10 +2721,17 @@ else startCompass();
       const st = w.document.createElement('style'); st.textContent = CSS; w.document.head.appendChild(st);
       const d = w.document, left = d.createElement('div'), inner = d.createElement('div'), grid = d.createElement('div');
       left.className = 'bpip-l' + (withMap ? '' : ' solo'); inner.className = 'bpip-in'; grid.className = 'bpip-btns';
-      ['prevStopBtn', 'nextStopBtn'].forEach(id => {   // 元のボタンと同じ動作（押すと元のボタンを押す）
-        const o = $(id), b = d.createElement('button');
-        b.type = 'button'; b.textContent = o.textContent;
-        b.addEventListener('click', () => o.click());
+      const msg = d.createElement('div'); msg.className = 'bpip-msg'; msg.hidden = true;
+      let msgT = 0, stepping = false;
+      const flash = t => { msg.textContent = t; msg.hidden = false; clearTimeout(msgT); msgT = setTimeout(() => { msg.hidden = true; relayout(); }, 4000); relayout(); };
+      [['prevStopBtn', -1], ['nextStopBtn', 1]].forEach(([id, dir]) => {   // 元のボタンと同じ処理（stepStop）を直接実行する
+        const b = d.createElement('button');
+        b.type = 'button'; b.textContent = $(id).textContent;
+        b.addEventListener('click', async () => {
+          if (stepping) return;   // 処理中の連打は無視（駅が飛ばないように）
+          stepping = true; railSay = flash; msg.hidden = true;
+          try { await stepStop(dir); } catch (e) { flash('エラー：' + (e && e.message ? e.message : e)); } finally { railSay = null; stepping = false; }
+        });
         grid.appendChild(b);
       });
       curBox = d.createElement('div'); curBox.className = 'bpip-cur';
@@ -2729,7 +2740,7 @@ else startCompass();
       // 駅を開くまでベルスイッチは非表示（元の仕様）。その間は案内を出す
       const hint = d.createElement('div'); hint.className = 'bpip-hint';
       hint.textContent = 'ベルスイッチは、「受信」で駅を開くと（または前駅・次駅で駅を選ぶと）ここに表示されます';
-      inner.append(grid, curBox, hint, sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
+      inner.append(grid, msg, curBox, hint, sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
       if (ctl) { ctl.classList.add('bpip-ctl'); inner.appendChild(ctl); ctlMoved = true; }   // 受信・追跡・駅名は、ベルスイッチの下へ
       left.appendChild(inner); d.body.appendChild(left);
       if (withMap) {
