@@ -463,11 +463,31 @@ const lsSet = (k, v) => { try { localStorage.setItem(pk(k), JSON.stringify(v)); 
 /* ---------- 地図 ---------- */
 const GSI = '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>';
 const BASES = [
+  { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', n: 19, attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
   { url: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', n: 18, attr: GSI },
   { url: 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', n: 18, attr: GSI }
 ];
 window.addEventListener('error', e => { const s = $('rm-stat'); if (s) s.textContent = 'エラー: ' + e.message; });
 if (typeof L === 'undefined') { $('rm-stat').textContent = '地図ライブラリ(Leaflet)を読み込めませんでした。通信状況を確認してください。'; return; }
+// 別ウィンドウ(PiP)の地図用：<img>が別ウィンドウのものになると参照元(Referer)なしで取得されOpenStreetMapにブロックされるため、
+// メインページのfetchでタイルを取得し（参照元はこのページのオリジンが付く）、その画像データを渡す
+let pipTiles = false;
+const BlobTiles = L.TileLayer.extend({
+  createTile(coords, done) {
+    const tile = document.createElement('img');
+    tile.alt = '';
+    fetch(this.getTileUrl(coords), { referrerPolicy: 'strict-origin-when-cross-origin', credentials: 'omit' })
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then(b => {
+        const u = URL.createObjectURL(b);
+        tile.onload = () => { URL.revokeObjectURL(u); done(null, tile); };
+        tile.onerror = () => { URL.revokeObjectURL(u); done(new Error('tile'), tile); };
+        tile.src = u;
+      })
+      .catch(e => done(e, tile));
+    return tile;
+  }
+});
 const map = L.map('railmap').setView([35.68, 139.76], 11);
 const items = L.featureGroup().addTo(map);
 const dot = L.divIcon({ className: 'rm-dot', iconSize: [16, 16], iconAnchor: [8, 8] });
@@ -603,7 +623,8 @@ function setBase(i) {
   base = BASES[i] ? i : 0;
   if (baseLayer) map.removeLayer(baseLayer);
   const b = BASES[base];
-  baseLayer = L.tileLayer(b.url, { maxNativeZoom: b.n, maxZoom: 19, attribution: b.attr }).addTo(map);
+  const o = { maxNativeZoom: b.n, maxZoom: 19, attribution: b.attr, referrerPolicy: 'strict-origin-when-cross-origin' };
+  baseLayer = (pipTiles ? new BlobTiles(b.url, o) : L.tileLayer(b.url, o)).addTo(map);
 }
 const eki = n => n + (n.endsWith('駅') ? '' : '駅');
 const cleanRoute = (r, dt) => ({
@@ -2577,10 +2598,11 @@ else startCompass();
   if (lsGet('railMini') === true) start();   // 再読み込み前にミニ地図がONだったら、ONに戻す
 })();
 
-/* ---------- ベルスイッチのPiP：ブラウザから離れても、今のベルスイッチ（#sw）と「現在: …」を別ウィンドウに出す ----------
+/* ---------- ベルスイッチのPiP：ブラウザから離れても、今のベルスイッチ（#sw）・操作ボタン・地図を別ウィンドウに出す ----------
    Chrome/Edge 116以降のPC（Document Picture-in-Picture）用。ページ内の固定表示はしない。
-   地図は右側に入れられる。別ウィンドウは参照元(Referer)なしでタイルを取得し、OpenStreetMapの利用ポリシーに合わないため、
-   その間は参照元が不要な地理院地図へ切り替え、PiPを閉じたら元の背景地図へ戻す（OpenStreetMapのタイルは別ウィンドウでは使わない） */
+   左：「強制受信」「前駅」「次駅」「ホーム選択」・現在の表示・ベルスイッチ（縦に中央揃え）／右：地図（ページ内ミニ地図と同じ操作ボタン）。
+   別ウィンドウの<img>は参照元(Referer)なしでタイルを取得し、OpenStreetMapにブロックされるため、
+   PiP中の地図はメインページのfetchで取得したタイルを使う（BlobTiles。参照元が付くのでタイル利用ポリシーに合う） */
 (() => {
   const btn = $('bellPipBtn'), cur = $('cur'), sw = $('sw'), wrap = $('rm-wrap'), mapEl = $('railmap');
   const chkMap = $('bellPipMap'), chkAuto = $('bellPipAuto'), KEY = 'railBellPip';
@@ -2590,18 +2612,26 @@ else startCompass();
   const CSS = [
     'html,body{margin:0 !important;padding:0 !important;height:100%;background:#ffffff}',
     'body{display:flex}',
-    '.bpip-l{flex:1 1 55%;min-width:0;overflow:auto;display:flex;flex-direction:column}',
-    '.bpip-cur{font-size:14px;font-weight:700;line-height:1.4;padding:6px 8px;color:#222222;word-break:break-all}',
-    '.bpip-r{flex:1 1 45%;min-width:0;position:relative}',
-    '#railmap.bpip-map{width:100% !important;height:100% !important;min-height:0 !important;border:0;touch-action:none}',
+    '.bpip-l{flex:0 0 36%;min-width:210px;max-width:300px;box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:6px}',
+    '.bpip-l.solo{flex:1 1 auto;max-width:none}',
+    '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:6px}',   // 縦に中央揃え（はみ出したときは上から見られる）
+    '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:4px}',
+    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:36px;padding:0 4px;font-size:13px;white-space:nowrap}',
+    '.bpip-cur{font-size:13px;font-weight:700;line-height:1.4;text-align:center;color:#222222;word-break:break-all}',
+    '.bpip-l #sw{margin:0 !important}',
+    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important}',
+    '.bpip-r{flex:1 1 auto;min-width:0;position:relative}',
+    '#railmap.bpip-map{position:absolute !important;left:0;top:0;right:0;bottom:0;width:auto !important;height:auto !important;min-height:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;touch-action:none}',
+    '#railmap.bpip-map .rm-rz,#railmap.bpip-map .rm-move{display:none !important}',
     '#railmap.bpip-map .leaflet-marker-icon{pointer-events:none !important}'
   ].join('\n');
   const syncCur = () => { if (curBox) curBox.textContent = cur.textContent || '現在: 未選択'; };
   const note = t => { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'font-size:13px;color:#555566;padding:8px 0'; return d; };
+  const CTL = '.leaflet-control, .rm-mctl';   // ズームボタンと、ページ内ミニ地図と同じ操作ボタン（追跡・駅名・背景・✕）
   // 別ウィンドウ内では、Leafletのドラッグ（メインのdocumentを監視している）が使えないため、ポインタで地図を動かす
   let pan = null, moved = false;
   mapEl.addEventListener('pointerdown', e => {
-    if (!mapIn || e.button !== 0 || e.target.closest('.leaflet-control')) return;
+    if (!mapIn || e.button !== 0 || e.target.closest(CTL)) return;
     pan = { x: e.clientX, y: e.clientY }; moved = false;
     try { mapEl.setPointerCapture(e.pointerId); } catch (x) {}
   });
@@ -2615,8 +2645,12 @@ else startCompass();
   const panEnd = () => { pan = null; moved = false; };
   mapEl.addEventListener('pointerup', panEnd);
   mapEl.addEventListener('pointercancel', panEnd);
-  // 別ウィンドウの地図は表示専用：クリックで駅の追加・削除などの編集が起きないようにする（ズームボタンは使える）
-  mapEl.addEventListener('click', e => { if (mapIn && !e.target.closest('.leaflet-control')) { e.stopPropagation(); e.preventDefault(); } }, true);
+  // 別ウィンドウの地図は表示専用：クリックで駅の追加・削除などの編集が起きないようにする。✕はPiPを閉じる
+  mapEl.addEventListener('click', e => {
+    if (!mapIn) return;
+    if (e.target.closest('.rm-mclose')) { e.stopPropagation(); e.preventDefault(); closeAll(); return; }
+    if (!e.target.closest(CTL)) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
   // 地図が別ウィンドウにある間は、ページ内のミニ地図は使わない
   ['rm-pip', 'rm-pipbtn'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', e => { if (mapIn) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); });
 
@@ -2628,13 +2662,12 @@ else startCompass();
     if (ph) { ph.replaceWith(sw); ph = null; }
     if (mapIn) {
       mapIn = false;
-      mapEl.classList.remove('bpip-map');
+      mapEl.classList.remove('rm-float', 'bpip-map');
       wrap.appendChild(mapEl);
       if (ph2) { ph2.remove(); ph2 = null; }
       wrap.style.minHeight = '';
       if (!followOn) map.dragging.enable();
-      pipNoOsm = false;
-      if (pipBase !== null) { setBase(pipBase); pipBase = null; }   // 元の背景地図へ戻す
+      pipTiles = false; setBase(base);   // ページ内は通常のタイル読み込みへ戻す
       map.invalidateSize();
     }
     autoOpened = false;
@@ -2648,29 +2681,35 @@ else startCompass();
     opening = true;
     try {
       const withMap = chkMap.checked;
-      const w = await dp.requestWindow({ width: withMap ? 760 : 400, height: withMap ? 380 : 330 });
+      const w = await dp.requestWindow({ width: withMap ? 780 : 300, height: 420 });
       win = w; autoOpened = !!auto;
-      document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {   // ベルスイッチの見た目を今のままにするため、ページのスタイルを写す
+      document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {   // ベルスイッチ・ボタン・地図の見た目を今のままにするため、ページのスタイルを写す
         if (n.tagName === 'LINK') { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = n.href; w.document.head.appendChild(l); }
         else w.document.head.appendChild(n.cloneNode(true));
       });
       const st = w.document.createElement('style'); st.textContent = CSS; w.document.head.appendChild(st);
-      const d = w.document, left = d.createElement('div');
-      left.className = 'bpip-l';
+      const d = w.document, left = d.createElement('div'), inner = d.createElement('div'), grid = d.createElement('div');
+      left.className = 'bpip-l' + (withMap ? '' : ' solo'); inner.className = 'bpip-in'; grid.className = 'bpip-btns';
+      ['forceReceiveBtn', 'prevStopBtn', 'nextStopBtn', 'pickPlatBtn'].forEach(id => {   // 元のボタンと同じ見た目・同じ動作（押すと元のボタンを押す）
+        const o = $(id), b = d.createElement('button');
+        b.type = 'button'; b.className = o.className; b.textContent = o.textContent;
+        b.addEventListener('click', () => { o.click(); if (id === 'pickPlatBtn') { try { window.focus(); } catch (e) {} } });   // ホーム選択は元のページを手前に出す
+        grid.appendChild(b);
+      });
       curBox = d.createElement('div'); curBox.className = 'bpip-cur';
-      left.appendChild(curBox);
       ph = note('ベルスイッチはPiPウィンドウに表示中です');
-      sw.replaceWith(ph); left.appendChild(sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
-      d.body.appendChild(left);
+      sw.replaceWith(ph);
+      inner.append(grid, curBox, sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
+      left.appendChild(inner); d.body.appendChild(left);
       if (withMap) {
         if ($('rm-pip').textContent !== 'ミニ地図(PiP)') $('rm-pip').click();   // ページ内のミニ地図が出ていれば閉じる
         const right = d.createElement('div'); right.className = 'bpip-r';
         wrap.style.minHeight = mapEl.offsetHeight + 'px';
         ph2 = note('地図はPiPウィンドウに表示中です'); wrap.appendChild(ph2);
-        mapEl.classList.add('bpip-map'); right.appendChild(mapEl); d.body.appendChild(right);
+        mapEl.classList.add('rm-float', 'bpip-map');   // rm-floatで、ページ内ミニ地図と同じ操作ボタン・ズームボタンの配置になる
+        right.appendChild(mapEl); d.body.appendChild(right);
         map.dragging.disable();
-        pipNoOsm = true;
-        if (isOsm(base)) { pipBase = base; setBase(BASES.findIndex((b, i) => !isOsm(i))); }
+        pipTiles = true; setBase(base);   // タイルはメインページ側で取得する
         mapIn = true;
         map.invalidateSize(); setTimeout(() => map.invalidateSize(), 50);
       }
