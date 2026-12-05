@@ -1608,25 +1608,26 @@ function saveUse() {
 }
 // ホームが選ばれていない駅は通過駅として扱う（最寄り駅の判定は、ホームを選んだ駅だけで行う）
 // スイッチの直上に、次に停まる駅（選択中の路線・方向で、ホームを選んでいる次の駅）を表示する
+let curBase = '';   // 「現在: ◯◯駅　◯番線（方式）」の文字。次駅までの距離は、更新のたびにこれへ足して表示する
 function updateNext() {
-  const el = $('rm-next');
-  if (!cur) { el.textContent = ''; return; }
-  // スイッチで開いている駅（ホーム）までの、現在地からの直線距離
-  let curTxt = '現在駅：' + eki(cur.s.feature.properties.name);
-  if (lastPos) curTxt += '　あと' + Math.round(lastPos.ll.distanceTo(cur.s.getLatLng())).toLocaleString() + 'm';
+  const el = $('rm-next'), ce = $('cur');
+  if (!cur) { el.textContent = ''; ce.textContent = ''; return; }
   const name = 'st_' + cur.s.feature.properties.uid;
   const rows = [...$('use-list').querySelectorAll('.stationes')];
   const i = rows.findIndex(r => [...r.querySelectorAll('input[type=radio]')].some(x => x.name === name));
-  if (i < 0) { el.textContent = curTxt; return; }
-  const nx = rows.slice(i + 1).find(r => r.querySelector('input[type=radio]:checked'));
-  let txt = '次駅：' + (nx ? nx.querySelector('h3').textContent : 'なし（終点）');
-  // 位置情報を取得するたびに、次駅までの直線距離を「あと◯m」で更新する
-  if (nx && lastPos) {
-    const uid = nx.querySelector('input[type=radio]:checked').name.slice(3);   // 先頭のラジオは非表示の空き枠（name無し）のことがあるので、選択中のものから取る
-    const ns = stations().find(x => x.feature.properties.uid === uid);
-    if (ns) txt += '　あと' + Math.round(lastPos.ll.distanceTo(ns.getLatLng())).toLocaleString() + 'm';
+  let txt = '', dist = '';
+  if (i >= 0) {
+    const nx = rows.slice(i + 1).find(r => r.querySelector('input[type=radio]:checked'));
+    txt = '次駅：' + (nx ? nx.querySelector('h3').textContent : 'なし（終点）');
+    // 位置情報を取得するたびに、次駅までの直線距離を更新する
+    if (nx && lastPos) {
+      const uid = nx.querySelector('input[type=radio]:checked').name.slice(3);   // 先頭のラジオは非表示の空き枠（name無し）のことがあるので、選択中のものから取る
+      const ns = stations().find(x => x.feature.properties.uid === uid);
+      if (ns) dist = '　次駅まであと' + Math.round(lastPos.ll.distanceTo(ns.getLatLng())).toLocaleString() + 'm';
+    }
   }
-  el.textContent = curTxt + '　／　' + txt;
+  el.textContent = txt;
+  ce.textContent = curBase + dist;
 }
 function markPass() {
   $('use-list').querySelectorAll('.stationes').forEach(row => row.classList.toggle('rm-pass', !row.querySelector('input[type=radio]:checked')));
@@ -2185,7 +2186,8 @@ async function show(s, q, notify) {
   markCur();
   $('jr_svg').style.display = q.method === 'full' ? 'none' : 'block';
   $('metro_svg').style.display = q.method === 'full' ? 'block' : 'none';
-  $('cur').textContent = '現在: ' + eki(s.feature.properties.name) + '　' + (q.no || '?') + '番線（' + METHODS[q.method][0] + '）';
+  curBase = '現在: ' + eki(s.feature.properties.name) + '　' + (q.no || '?') + '番線（' + METHODS[q.method][0] + '）';
+  updateNext();
   if (notify && !$('changeon').checked) (urls.length ? $('change') : $('notfound')).play().catch(() => {});
 }
 function applyIfCurrent(q) { if (cur && cur.q === q) show(cur.s, q, false); }
@@ -2416,6 +2418,7 @@ else startCompass();
     if (cls) b.className = cls;
     b.onclick = fn; ctl.appendChild(b); return b;
   };
+  mk('受信', '', '現在地から駅を判定して、ベルスイッチを開きます（強制受信）', () => $('forceReceiveBtn').click());
   const bFollow = mk('追跡', '', '現在地を追跡（ONの間、地図が現在地に合わせて動きます）', () => setFollow(!followOn));
   const bLabel = mk('駅名', '', '駅名の表示／非表示', () => $('rm-labels').click());
   mk('背景', '', '背景地図を切り替え', () => $('rm-base').click());
@@ -2612,25 +2615,25 @@ else startCompass();
   const CSS = [
     'html,body{margin:0 !important;padding:0 !important;height:100%;background:#ffffff}',
     'body{display:flex}',
-    '.bpip-l{flex:0 0 36%;min-width:calc(150px*var(--u,1));box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:calc(6px*var(--u,1))}',
+    '.bpip-l{flex:0 0 max(34%,190px);box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:4px}',
     '.bpip-l.solo{flex:1 1 auto}',
-    '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:calc(6px*var(--u,1))}',   // 縦に中央揃え（はみ出したときは上から見られる）
-    '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:calc(4px*var(--u,1))}',
-    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:calc(36px*var(--u,1));padding:0 calc(4px*var(--u,1));font-size:calc(13px*var(--u,1));white-space:nowrap}',
-    '.bpip-cur{font-size:calc(13px*var(--u,1));font-weight:700;line-height:1.4;text-align:center;color:#222222;word-break:break-all}',
+    '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:4px}',   // 縦に中央揃え（はみ出したときは上から見られる）
+    '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:4px}',
+    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:max(34px,calc(36px*var(--u,1)));padding:0 4px;font-size:max(12px,calc(13px*var(--u,1)));white-space:nowrap}',
+    '.bpip-cur{font-size:max(12px,calc(13px*var(--u,1)));font-weight:700;line-height:1.4;text-align:center;color:#222222;word-break:break-all}',
     '.bpip-l #sw{margin:0 !important}',
-    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;max-height:calc(100vh - 140px*var(--u,1)) !important}',
+    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;max-height:calc(100vh - 120px) !important}',
     '.bpip-r{flex:1 1 auto;min-width:0;position:relative}',
     '#railmap.bpip-map{position:absolute !important;left:0;top:0;right:0;bottom:0;width:auto !important;height:auto !important;min-height:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;touch-action:none}',
     '#railmap.bpip-map .rm-rz,#railmap.bpip-map .rm-move{display:none !important}',
     '#railmap.bpip-map .leaflet-marker-icon{pointer-events:none !important}',
     // 地図内のボタン類も、PiPの大きさに合わせて拡大・縮小する
     '#railmap.bpip-map .rm-mctl{top:calc(12px*var(--u,1)) !important;left:calc(12px*var(--u,1)) !important;right:calc(12px*var(--u,1)) !important;gap:calc(5px*var(--u,1)) !important}',
-    '#railmap.bpip-map .rm-mctl button{min-width:calc(44px*var(--u,1)) !important;height:calc(44px*var(--u,1)) !important;font-size:calc(13px*var(--u,1)) !important}',
+    '#railmap.bpip-map .rm-mctl button{min-width:max(38px,calc(44px*var(--u,1))) !important;height:max(38px,calc(44px*var(--u,1))) !important;padding:0 4px !important;font-size:max(12px,calc(13px*var(--u,1))) !important}',
     '#railmap.bpip-map .rm-mctl .rm-mclose{font-size:calc(20px*var(--u,1)) !important}',
-    '#railmap.bpip-map .leaflet-top .leaflet-control{margin-top:calc(64px*var(--u,1)) !important}',
-    '#railmap.bpip-map .leaflet-control-zoom a{width:calc(40px*var(--u,1)) !important;height:calc(40px*var(--u,1)) !important;line-height:calc(40px*var(--u,1)) !important;font-size:calc(24px*var(--u,1)) !important}',
-    '#railmap.bpip-map .rm-mspeed{top:calc(64px*var(--u,1)) !important;font-size:calc(13px*var(--u,1)) !important}',
+    '#railmap.bpip-map .leaflet-top .leaflet-control{margin-top:max(56px,calc(64px*var(--u,1))) !important}',
+    '#railmap.bpip-map .leaflet-control-zoom a{width:max(34px,calc(40px*var(--u,1))) !important;height:max(34px,calc(40px*var(--u,1))) !important;line-height:max(34px,calc(40px*var(--u,1))) !important;font-size:calc(24px*var(--u,1)) !important}',
+    '#railmap.bpip-map .rm-mspeed{top:max(56px,calc(64px*var(--u,1))) !important;font-size:calc(13px*var(--u,1)) !important}',
     '#railmap.bpip-map .leaflet-control-attribution{font-size:calc(10px*var(--u,1)) !important}'
   ].join('\n');
   const syncCur = () => { if (curBox) curBox.textContent = cur.textContent || '現在: 未選択'; };
@@ -2698,10 +2701,10 @@ else startCompass();
       const st = w.document.createElement('style'); st.textContent = CSS; w.document.head.appendChild(st);
       const d = w.document, left = d.createElement('div'), inner = d.createElement('div'), grid = d.createElement('div');
       left.className = 'bpip-l' + (withMap ? '' : ' solo'); inner.className = 'bpip-in'; grid.className = 'bpip-btns';
-      ['forceReceiveBtn', 'prevStopBtn', 'nextStopBtn', 'pickPlatBtn'].forEach(id => {   // 元のボタンと同じ見た目・同じ動作（押すと元のボタンを押す）
+      ['prevStopBtn', 'nextStopBtn'].forEach(id => {   // 元のボタンと同じ見た目・同じ動作（押すと元のボタンを押す）
         const o = $(id), b = d.createElement('button');
         b.type = 'button'; b.className = o.className; b.textContent = o.textContent;
-        b.addEventListener('click', () => { o.click(); if (id === 'pickPlatBtn') { try { window.focus(); } catch (e) {} } });   // ホーム選択は元のページを手前に出す
+        b.addEventListener('click', () => o.click());
         grid.appendChild(b);
       });
       curBox = d.createElement('div'); curBox.className = 'bpip-cur';
@@ -2724,7 +2727,7 @@ else startCompass();
       w.addEventListener('pagehide', closeAll);
       // PiPの大きさに合わせて、ボタン・文字・地図内のボタンの大きさを変える（基準は幅780×高さ420、ベルスイッチのみのときは幅300）
       const fit = () => {
-        const u = Math.max(0.55, Math.min(2.2, Math.min(w.innerWidth / (withMap ? 780 : 300), w.innerHeight / 420)));
+        const u = Math.max(0.8, Math.min(1.5, Math.pow(Math.min(w.innerWidth / (withMap ? 780 : 300), w.innerHeight / 420), 0.7)));   // 縮めても小さくなりすぎず、広げても大きくなりすぎない
         d.documentElement.style.setProperty('--u', u.toFixed(3));
         map.invalidateSize();
       };
