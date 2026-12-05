@@ -334,8 +334,6 @@
       <label><input type="checkbox" id="buttonon">ボタン音オフ</label>
       <label><input type="checkbox" id="changeon">切替通知音オフ</label>
       <label><input type="checkbox" id="placeoff">位置情報オフ</label>
-      <label><input type="checkbox" id="bellPipMap" checked>ベルスイッチPiPに地図も入れる</label>
-      <label><input type="checkbox" id="bellPipAuto">ブラウザを離れたらベルスイッチPiPを自動で開く</label>
       <div class="rm-bar"><button type="button" id="connectHardware">実機スイッチ検知</button><span id="hwStatus">未接続</span></div>
     </div>
   </div>
@@ -2604,10 +2602,10 @@ else startCompass();
    PiPの表示状態は保存し、再読み込み後は（ブラウザの制限で自動では開けないため）最初のクリック・タップ・キー操作で開き直す */
 (() => {
   const btn = $('bellPipBtn'), cur = $('cur'), sw = $('sw'), wrap = $('rm-wrap'), mapEl = $('railmap');
-  const chkMap = $('bellPipMap'), chkAuto = $('bellPipAuto'), KEY = 'railBellPip';
+  const KEY = 'railBellPip';
   let keepOpen = false;   // PiPを開いた状態を続けるか（ボタンで開いた／閉じた操作を保存する）
-  try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { chkMap.checked = j.map !== false; chkAuto.checked = !!j.auto; keepOpen = !!j.open; } } catch (e) {}
-  const saveOpt = () => { try { localStorage.setItem(KEY, JSON.stringify({ map: chkMap.checked, auto: chkAuto.checked, open: keepOpen })); } catch (e) {} };
+  try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) keepOpen = !!j.open; } catch (e) {}
+  const saveOpt = () => { try { localStorage.setItem(KEY, JSON.stringify({ open: keepOpen })); } catch (e) {} };
   let win = null, mapIn = false, autoOpened = false, opening = false, mo = null, mo2 = null, curBox = null, ph = null, ph2 = null, unloading = false, raf = 0;
   let relayout = () => {};
   const CSS = [
@@ -2713,7 +2711,7 @@ else startCompass();
     if (!dp || !dp.requestWindow) { if (!mode) alert('このブラウザは別ウィンドウ表示（Document Picture-in-Picture）に対応していません。Chrome/Edge 116以降のPCで開いてください。'); return; }
     opening = true;
     try {
-      const withMap = chkMap.checked;
+      const withMap = true;   // 地図は常にベルスイッチの右側に入れる
       const w = await dp.requestWindow({ width: withMap ? 780 : 300, height: 420 });
       win = w; autoOpened = mode === 'auto'; railPipDoc = w.document;
       document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {   // ベルスイッチ・ボタン・地図の見た目を今のままにするため、ページのスタイルを写す
@@ -2817,18 +2815,6 @@ else startCompass();
   const markUnload = () => { unloading = true; setTimeout(() => { unloading = false; }, 3000); };   // 再読み込みでPiPが閉じても、「閉じた」とは保存しない
   window.addEventListener('beforeunload', markUnload);
   window.addEventListener('pagehide', markUnload);
-  // ブラウザから離れたら自動で開き、戻ってきたら（自動で開いたものは）閉じる
-  function syncAuto() {
-    saveOpt();
-    try { navigator.mediaSession.setActionHandler('enterpictureinpicture', chkAuto.checked ? () => open('auto') : null); } catch (e) {}   // 対応ブラウザでは、タブを離れた時にChromeが呼ぶ
-  }
-  chkAuto.addEventListener('change', syncAuto);
-  chkMap.addEventListener('change', saveOpt);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (chkAuto.checked && !win) open('auto'); }
-    else if (win && autoOpened) closeAll();
-  });
-  syncAuto();
 })();
 
 })();
