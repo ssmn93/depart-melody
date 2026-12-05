@@ -123,7 +123,6 @@
     </div>
     <div class="rm-bar">
       <button type="button" id="rm-labels">駅名表示：ON</button>
-      <button type="button" id="rm-base">背景地図切替</button>
       <button type="button" id="rm-here-go" aria-pressed="false" title="ONの間、現在地に合わせて地図が自動で動きます。OFFで追跡をやめます">現在地を追跡：OFF</button>
       <button type="button" id="rm-pip" title="地図を別ウィンドウ（ピクチャインピクチャ）に出して、スクロールしても見られるようにします">ミニ地図(PiP)</button>
       <span id="rm-hereinfo"></span>
@@ -461,11 +460,8 @@ const lsStat = ok => { const el = document.getElementById('ls-stat'); if (el) el
 const lsSet = (k, v) => { try { localStorage.setItem(pk(k), JSON.stringify(v)); lsStat(true); return true; } catch (e) { lsStat(false); return false; } };
 
 /* ---------- 地図 ---------- */
-const GSI = '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>';
 const BASES = [
-  { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', n: 19, attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
-  { url: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', n: 18, attr: GSI },
-  { url: 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', n: 18, attr: GSI }
+  { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', n: 19, attr: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }
 ];
 window.addEventListener('error', e => { const s = $('rm-stat'); if (s) s.textContent = 'エラー: ' + e.message; });
 if (typeof L === 'undefined') { $('rm-stat').textContent = '地図ライブラリ(Leaflet)を読み込めませんでした。通信状況を確認してください。'; return; }
@@ -1353,12 +1349,6 @@ document.addEventListener('keydown', e => {
   if (mode !== 'line' || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'Escape') clearDraft(); else if (e.key === 'Enter') finishLine();
 });
-$('rm-base').onclick = () => {
-  let n = (base + 1) % BASES.length;
-  if (pipNoOsm && isOsm(n)) n = (n + 1) % BASES.length;   // 別ウィンドウに地図がある間は、OpenStreetMapを選ばない
-  if (pipNoOsm) pipBase = null;                              // 自分で選んだ背景地図を、そのまま残す
-  setBase(n); queueSave();
-};
 $('rm-labels').onclick = () => { labelsOn = !labelsOn; syncButtons(); queueSave(); };
 function download(obj, suffix) {
   const a = document.createElement('a');
@@ -1608,10 +1598,10 @@ function saveUse() {
 }
 // ホームが選ばれていない駅は通過駅として扱う（最寄り駅の判定は、ホームを選んだ駅だけで行う）
 // スイッチの直上に、次に停まる駅（選択中の路線・方向で、ホームを選んでいる次の駅）を表示する
-let curBase = '';   // 「現在: ◯◯駅　◯番線（方式）」の文字。次駅までの距離は、更新のたびにこれへ足して表示する
 function updateNext() {
   const el = $('rm-next'), ce = $('cur');
   if (!cur) { el.textContent = ''; ce.textContent = ''; return; }
+  const here = '現在: ' + eki(cur.s.feature.properties.name) + '　' + (cur.q.no || '?') + '番線';   // 表示は、そのときの cur から毎回作る
   const name = 'st_' + cur.s.feature.properties.uid;
   const rows = [...$('use-list').querySelectorAll('.stationes')];
   const i = rows.findIndex(r => [...r.querySelectorAll('input[type=radio]')].some(x => x.name === name));
@@ -1627,7 +1617,7 @@ function updateNext() {
     }
   }
   el.textContent = txt;
-  ce.textContent = curBase + dist;
+  ce.textContent = here + dist;
 }
 function markPass() {
   $('use-list').querySelectorAll('.stationes').forEach(row => row.classList.toggle('rm-pass', !row.querySelector('input[type=radio]:checked')));
@@ -2168,12 +2158,14 @@ function stopAll() {
 async function show(s, q, notify) {
   cur = { s, q };
   lsSet('railCurHome', { uid: s.feature.properties.uid, pid: q.id });   // 再読み込み後も同じホームを開けるよう記録
+  updateNext();   // 現在駅・次駅の表示は、音声の読み込みを待たずに先に切り替える
   stopAll();
   urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
   const uid = s.feature.properties.uid;
   const tok = ++melTok; melBuf = null;
   for (const k of Object.keys(SLOTS)) {
     const r = await getF(fkey(uid, q.id, k));
+    if (tok !== melTok) return;   // 読み込み中に、より新しい切り替えが始まっていれば、こちらは中止する（表示と音声が食い違うのを防ぐ）
     if (r && r.blob) { const u = URL.createObjectURL(r.blob); urls.push(u); A(k).src = u; } else A(k).src = SIL;
   }
   bell.method = q.method;
@@ -2186,7 +2178,6 @@ async function show(s, q, notify) {
   markCur();
   $('jr_svg').style.display = q.method === 'full' ? 'none' : 'block';
   $('metro_svg').style.display = q.method === 'full' ? 'block' : 'none';
-  curBase = '現在: ' + eki(s.feature.properties.name) + '　' + (q.no || '?') + '番線（' + METHODS[q.method][0] + '）';
   updateNext();
   if (notify && !$('changeon').checked) (urls.length ? $('change') : $('notfound')).play().catch(() => {});
 }
@@ -2297,7 +2288,7 @@ window.addEventListener('beforeunload', () => { hwClose(); });
 
 /* ---------- 起動 ---------- */
 const s0 = lsGet('railMapState'), u0 = lsGet('railUseState');
-setBase(s0 ? s0.base : 0);
+setBase(0);   // 背景地図はデフォルト（OpenStreetMap）のみ
 if (s0) {
   labelsOn = s0.labels !== false;
   if (HEX.test(s0.color)) $('rm-color').value = s0.color;
@@ -2421,7 +2412,6 @@ else startCompass();
   mk('受信', '', '現在地から駅を判定して、ベルスイッチを開きます（強制受信）', () => $('forceReceiveBtn').click());
   const bFollow = mk('追跡', '', '現在地を追跡（ONの間、地図が現在地に合わせて動きます）', () => setFollow(!followOn));
   const bLabel = mk('駅名', '', '駅名の表示／非表示', () => $('rm-labels').click());
-  mk('背景', '', '背景地図を切り替え', () => $('rm-base').click());
   mk('✕', 'rm-mclose', 'ミニ地図を閉じる', () => stop());
   mapEl.appendChild(ctl);
   L.DomEvent.disableClickPropagation(ctl);
@@ -2603,15 +2593,19 @@ else startCompass();
 
 /* ---------- ベルスイッチのPiP：ブラウザから離れても、今のベルスイッチ（#sw）・操作ボタン・地図を別ウィンドウに出す ----------
    Chrome/Edge 116以降のPC（Document Picture-in-Picture）用。ページ内の固定表示はしない。
-   左：「強制受信」「前駅」「次駅」「ホーム選択」・現在の表示・ベルスイッチ（縦に中央揃え）／右：地図（ページ内ミニ地図と同じ操作ボタン）。
+   左：「前駅」「次駅」・現在の表示・ベルスイッチ・「受信」「追跡」「駅名」／右：地図。
+   窓が小さくてはみ出すときは、「受信・追跡・駅名」→「前駅・次駅」→「現在駅・次駅の表示」の順に隠し、最後はベルスイッチだけを残す。
    別ウィンドウの<img>は参照元(Referer)なしでタイルを取得し、OpenStreetMapにブロックされるため、
-   PiP中の地図はメインページのfetchで取得したタイルを使う（BlobTiles。参照元が付くのでタイル利用ポリシーに合う） */
+   PiP中の地図はメインページのfetchで取得したタイルを使う（BlobTiles。参照元が付くのでタイル利用ポリシーに合う）。
+   PiPの表示状態は保存し、再読み込み後は（ブラウザの制限で自動では開けないため）最初のクリック・タップ・キー操作で開き直す */
 (() => {
   const btn = $('bellPipBtn'), cur = $('cur'), sw = $('sw'), wrap = $('rm-wrap'), mapEl = $('railmap');
   const chkMap = $('bellPipMap'), chkAuto = $('bellPipAuto'), KEY = 'railBellPip';
-  try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { chkMap.checked = j.map !== false; chkAuto.checked = !!j.auto; } } catch (e) {}
-  const saveOpt = () => { try { localStorage.setItem(KEY, JSON.stringify({ map: chkMap.checked, auto: chkAuto.checked })); } catch (e) {} };
-  let win = null, mapIn = false, autoOpened = false, opening = false, mo = null, curBox = null, ph = null, ph2 = null;
+  let keepOpen = false;   // PiPを開いた状態を続けるか（ボタンで開いた／閉じた操作を保存する）
+  try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { chkMap.checked = j.map !== false; chkAuto.checked = !!j.auto; keepOpen = !!j.open; } } catch (e) {}
+  const saveOpt = () => { try { localStorage.setItem(KEY, JSON.stringify({ map: chkMap.checked, auto: chkAuto.checked, open: keepOpen })); } catch (e) {} };
+  let win = null, mapIn = false, autoOpened = false, opening = false, mo = null, mo2 = null, curBox = null, ph = null, ph2 = null, unloading = false, raf = 0;
+  let relayout = () => {};
   const CSS = [
     'html,body{margin:0 !important;padding:0 !important;height:100%;background:#ffffff;font-family:"Noto Sans JP","Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}',
     'body{display:flex;overflow:hidden}',
@@ -2619,20 +2613,24 @@ else startCompass();
     '.bpip-l{flex:0 0 max(30%,150px);min-width:0;box-sizing:border-box;overflow:auto;display:flex;flex-direction:column;padding:4px}',
     '.bpip-l.solo{flex:1 1 auto}',
     '.bpip-in{margin:auto 0;display:flex;flex-direction:column;gap:4px}',
+    // ボタン（前駅・次駅／受信・追跡・駅名）は同じ大きさ・同じ見た目
     '.bpip-btns{display:grid;grid-template-columns:1fr 1fr;gap:4px}',
-    '.bpip-btns button{margin:0 !important;width:100%;box-sizing:border-box;min-height:max(30px,calc(32px*var(--u,1)));padding:0 2px;font-size:max(12px,calc(13px*var(--u,1)));white-space:nowrap}',
-    // 「現在: …」：駅名・番線（方式）・次駅までの距離を、区切りごとに行を分けて表示する
-    '.bpip-cur{text-align:center;line-height:1.35;font-size:max(12px,calc(13px*var(--u,1)));color:#444444;font-weight:500}',
-    '.bpip-cur div{word-break:keep-all;overflow-wrap:anywhere}',
-    '.bpip-cur .h{color:#1f2d36;font-weight:700}',
-    '.bpip-l #sw{margin:0 !important}',
-    '.bpip-l #rm-next{text-align:center;font-size:12px;line-height:1.3}',
-    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;padding-top:0 !important;max-height:max(80px,calc(100vh - 210px)) !important}',
-    // 地図の操作ボタン（受信・追跡・駅名・背景・✕）：ベルスイッチ側の下部に置く
-    '.bpip-ctl{display:grid !important;grid-template-columns:repeat(auto-fit,minmax(38px,1fr));gap:4px;position:static !important;margin:0}',
-    '.bpip-ctl button{min-width:0;height:max(30px,calc(32px*var(--u,1)));padding:0 2px;border:1px solid #8a96a3;border-radius:8px;background:#ffffff;color:#222222;font-size:max(12px,calc(13px*var(--u,1)));font-weight:600;font-family:inherit;line-height:1;cursor:pointer;touch-action:manipulation}',
+    '.bpip-ctl{display:grid !important;grid-template-columns:repeat(auto-fit,minmax(40px,1fr));gap:4px;position:static !important;margin:0}',
+    '.bpip-btns button,.bpip-ctl button{min-width:0;margin:0 !important;width:100%;box-sizing:border-box;height:max(28px,calc(30px*var(--u,1)));padding:0 2px;border:1px solid #8a96a3;border-radius:8px;background:#ffffff;color:#222222;font-size:max(12px,calc(12px*var(--u,1)));font-weight:600;font-family:inherit;line-height:1;cursor:pointer;touch-action:manipulation;white-space:nowrap}',
     '.bpip-ctl button.on{background:#3f7aa1;color:#ffffff;border-color:#2c5a78}',
-    '.bpip-ctl .rm-mclose{margin:0;font-size:max(15px,calc(17px*var(--u,1)))}',
+    '.bpip-ctl .rm-mclose{display:none !important}',   // 閉じるのはPiP標準の閉じるボタンを使う
+    // 「現在: …」と「次駅：…」：同じ文字の大きさ・行間にそろえる
+    '.bpip-cur,.bpip-l #rm-next{margin:0;padding:0;text-align:center;line-height:1.4;font-size:max(12px,calc(13px*var(--u,1)));color:#444444;font-weight:500;word-break:keep-all;overflow-wrap:anywhere}',
+    '.bpip-cur .h{display:flex;flex-wrap:wrap;justify-content:center;column-gap:6px;color:#1f2d36;font-weight:700}',
+    '.bpip-cur .h span{white-space:nowrap}',
+    '.bpip-cur .h .no{color:#444444;font-weight:500}',
+    '.bpip-hint{font-size:12px;color:#555566;text-align:center;line-height:1.5;padding:8px 4px}',
+    '.bpip-l #sw{margin:0 !important}',
+    '.bpip-l #sw svg{width:100% !important;height:auto !important;max-width:100% !important;padding-top:0 !important;max-height:var(--svh,none) !important}',
+    // 窓が小さいとき、はみ出す分を順に隠す
+    '.hide-ctl .bpip-ctl{display:none !important}',
+    '.hide-btn .bpip-btns{display:none !important}',
+    '.hide-text .bpip-cur,.hide-text #rm-next{display:none !important}',
     // 右：地図（ズームボタン・速度・出典だけを重ねる）
     '.bpip-r{flex:1 1 auto;min-width:0;position:relative}',
     '#railmap.bpip-map{position:absolute !important;left:0;top:0;right:0;bottom:0;width:auto !important;height:auto !important;min-height:0 !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;touch-action:none}',
@@ -2643,16 +2641,21 @@ else startCompass();
     '#railmap.bpip-map .rm-mspeed{top:10px !important;font-size:max(12px,calc(13px*var(--u,1))) !important}',
     '#railmap.bpip-map .leaflet-control-attribution{font-size:calc(10px*var(--u,1)) !important}'
   ].join('\n');
+  // 「現在: 駅名　N番線　次駅まであと◯m」を、駅名と番線を同じ行に、距離を次の行に表示する
   const syncCur = () => {
     if (!curBox) return;
-    const parts = (cur.textContent || '現在: 未選択').split('　').filter(Boolean), d = curBox.ownerDocument;
-    curBox.replaceChildren(...parts.map((t, i) => { const e = d.createElement('div'); e.textContent = t; if (i === 0) e.className = 'h'; return e; }));
+    const d = curBox.ownerDocument, parts = (cur.textContent || '現在: 未選択').split('　').filter(Boolean);
+    const first = parts.shift(), no = parts.length && /番線$/.test(parts[0]) ? parts.shift() : null;
+    const h = d.createElement('div'), a = d.createElement('span');
+    h.className = 'h'; a.textContent = first; h.appendChild(a);
+    if (no) { const b = d.createElement('span'); b.className = 'no'; b.textContent = no; h.appendChild(b); }
+    curBox.replaceChildren(h, ...parts.map(t => { const e = d.createElement('div'); e.textContent = t; return e; }));
+    relayout();
   };
   const note = t => { const d = document.createElement('div'); d.textContent = t; d.style.cssText = 'font-size:13px;color:#555566;padding:8px 0'; return d; };
-  const ctl = mapEl.querySelector('.rm-mctl');   // 追跡・駅名・背景・受信・✕の操作ボタン列（ページ内ミニ地図と共通）
+  const ctl = mapEl.querySelector('.rm-mctl');   // 受信・追跡・駅名の操作ボタン列（ページ内ミニ地図と共通）
   let ctlMoved = false;
-  if (ctl) ctl.addEventListener('click', e => { if (win && e.target.closest('.rm-mclose')) { e.stopImmediatePropagation(); e.preventDefault(); closeAll(); } }, true);   // ✕はPiPを閉じる
-  const CTL = '.leaflet-control, .rm-mctl';   // ズームボタンと、ページ内ミニ地図と同じ操作ボタン（追跡・駅名・背景・✕）
+  const CTL = '.leaflet-control, .rm-mctl';
   // 別ウィンドウ内では、Leafletのドラッグ（メインのdocumentを監視している）が使えないため、ポインタで地図を動かす
   let pan = null, moved = false;
   mapEl.addEventListener('pointerdown', e => {
@@ -2670,20 +2673,18 @@ else startCompass();
   const panEnd = () => { pan = null; moved = false; };
   mapEl.addEventListener('pointerup', panEnd);
   mapEl.addEventListener('pointercancel', panEnd);
-  // 別ウィンドウの地図は表示専用：クリックで駅の追加・削除などの編集が起きないようにする。✕はPiPを閉じる
-  mapEl.addEventListener('click', e => {
-    if (!mapIn) return;
-    if (e.target.closest('.rm-mclose')) { e.stopPropagation(); e.preventDefault(); closeAll(); return; }
-    if (!e.target.closest(CTL)) { e.stopPropagation(); e.preventDefault(); }
-  }, true);
+  // 別ウィンドウの地図は表示専用：クリックで駅の追加・削除などの編集が起きないようにする
+  mapEl.addEventListener('click', e => { if (mapIn && !e.target.closest(CTL)) { e.stopPropagation(); e.preventDefault(); } }, true);
   // 地図が別ウィンドウにある間は、ページ内のミニ地図は使わない
   ['rm-pip', 'rm-pipbtn'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', e => { if (mapIn) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); });
 
   function closeAll() {
     if (!win) return;
     const w = win; win = null;
+    relayout = () => {};
     if (mo) mo.disconnect();
-    mo = null; curBox = null;
+    if (mo2) mo2.disconnect();
+    mo = mo2 = null; curBox = null;
     if (ph) { ph.replaceWith(sw); ph = null; }
     if (ctl && ctlMoved) { ctlMoved = false; ctl.classList.remove('bpip-ctl'); mapEl.appendChild(ctl); }
     if (mapIn) {
@@ -2700,75 +2701,118 @@ else startCompass();
     try { if (!w.closed) w.close(); } catch (e) {}
     btn.textContent = 'ベルスイッチPiP';
   }
-  async function open(auto) {
+  async function open(mode) {   // mode: 'auto'＝ブラウザを離れたとき／'resume'＝再読み込み後の再開／なし＝ボタン
     if (win || opening) return;
     const dp = window.documentPictureInPicture;
-    if (!dp || !dp.requestWindow) { if (!auto) alert('このブラウザは別ウィンドウ表示（Document Picture-in-Picture）に対応していません。Chrome/Edge 116以降のPCで開いてください。'); return; }
+    if (!dp || !dp.requestWindow) { if (!mode) alert('このブラウザは別ウィンドウ表示（Document Picture-in-Picture）に対応していません。Chrome/Edge 116以降のPCで開いてください。'); return; }
     opening = true;
     try {
       const withMap = chkMap.checked;
       const w = await dp.requestWindow({ width: withMap ? 780 : 300, height: 420 });
-      win = w; autoOpened = !!auto;
+      win = w; autoOpened = mode === 'auto';
       document.querySelectorAll('link[rel="stylesheet"], style').forEach(n => {   // ベルスイッチ・ボタン・地図の見た目を今のままにするため、ページのスタイルを写す
-        if (n.tagName === 'LINK') { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = n.href; w.document.head.appendChild(l); }
+        if (n.tagName === 'LINK') { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = n.href; l.onload = () => relayout(); w.document.head.appendChild(l); }
         else w.document.head.appendChild(n.cloneNode(true));
       });
       const st = w.document.createElement('style'); st.textContent = CSS; w.document.head.appendChild(st);
       const d = w.document, left = d.createElement('div'), inner = d.createElement('div'), grid = d.createElement('div');
       left.className = 'bpip-l' + (withMap ? '' : ' solo'); inner.className = 'bpip-in'; grid.className = 'bpip-btns';
-      ['prevStopBtn', 'nextStopBtn'].forEach(id => {   // 元のボタンと同じ見た目・同じ動作（押すと元のボタンを押す）
+      ['prevStopBtn', 'nextStopBtn'].forEach(id => {   // 元のボタンと同じ動作（押すと元のボタンを押す）
         const o = $(id), b = d.createElement('button');
-        b.type = 'button'; b.className = o.className; b.textContent = o.textContent;
+        b.type = 'button'; b.textContent = o.textContent;
         b.addEventListener('click', () => o.click());
         grid.appendChild(b);
       });
       curBox = d.createElement('div'); curBox.className = 'bpip-cur';
       ph = note('ベルスイッチはPiPウィンドウに表示中です');
       sw.replaceWith(ph);
-      inner.append(grid, curBox, sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
-      if (ctl) { ctl.classList.add('bpip-ctl'); inner.appendChild(ctl); ctlMoved = true; }   // 地図の操作ボタンは、ベルスイッチの下へ
+      // 駅を開くまでベルスイッチは非表示（元の仕様）。その間は案内を出す
+      const hint = d.createElement('div'); hint.className = 'bpip-hint';
+      hint.textContent = 'ベルスイッチは、「受信」で駅を開くと（または前駅・次駅で駅を選ぶと）ここに表示されます';
+      inner.append(grid, curBox, hint, sw);   // ベルスイッチ本体を移す（ボタンの動作はそのまま）
+      if (ctl) { ctl.classList.add('bpip-ctl'); inner.appendChild(ctl); ctlMoved = true; }   // 受信・追跡・駅名は、ベルスイッチの下へ
       left.appendChild(inner); d.body.appendChild(left);
       if (withMap) {
         if ($('rm-pip').textContent !== 'ミニ地図(PiP)') $('rm-pip').click();   // ページ内のミニ地図が出ていれば閉じる
         const right = d.createElement('div'); right.className = 'bpip-r';
         wrap.style.minHeight = mapEl.offsetHeight + 'px';
         ph2 = note('地図はPiPウィンドウに表示中です'); wrap.appendChild(ph2);
-        mapEl.classList.add('rm-float', 'bpip-map');   // rm-floatで、ページ内ミニ地図と同じ操作ボタン・ズームボタンの配置になる
+        mapEl.classList.add('rm-float', 'bpip-map');   // rm-floatで、ズームボタン・速度表示がページ内ミニ地図と同じ配置になる
         right.appendChild(mapEl); d.body.appendChild(right);
         map.dragging.disable();
         pipTiles = true; setBase(base);   // タイルはメインページ側で取得する
         mapIn = true;
         map.invalidateSize(); setTimeout(() => map.invalidateSize(), 50);
       }
-      w.addEventListener('pagehide', closeAll);
+      // 窓が小さくてはみ出すときは、受信・追跡・駅名 → 前駅・次駅 → 現在駅・次駅の表示、の順に隠す（ベルスイッチの図が小さくなりすぎないようにする）
+      const MIN_SW = 110;
+      const swSvg = () => [$('jr_svg'), $('metro_svg')].find(x => x && x.getClientRects().length);
+      const avail = () => {   // ベルスイッチの図に使える高さ（図が出ていないときは、収まるなら無限大）
+        left.style.setProperty('--svh', 'none');
+        const over = left.scrollHeight - left.clientHeight, sv = sw.hidden ? null : swSvg();
+        return sv ? sv.getBoundingClientRect().height - over : (over > 0 ? -1 : Infinity);
+      };
+      const layout = () => {
+        raf = 0;
+        if (win !== w) return;
+        const cl = left.classList;
+        cl.remove('hide-ctl', 'hide-btn', 'hide-text');
+        let a = avail();
+        for (const c of ['hide-ctl', 'hide-btn', 'hide-text']) { if (a >= MIN_SW) break; cl.add(c); a = avail(); }
+        const sv = sw.hidden ? null : swSvg();
+        if (sv && a < sv.getBoundingClientRect().height) left.style.setProperty('--svh', Math.max(60, Math.floor(a)) + 'px');   // 最後はベルスイッチだけ。それでも高さが足りなければ図を縮める
+      };
+      relayout = () => { if (!raf) raf = w.requestAnimationFrame(layout); };
       // PiPの大きさに合わせて、ボタン・文字・地図内のボタンの大きさを変える（基準は幅780×高さ420、ベルスイッチのみのときは幅300）
       const fit = () => {
         const u = Math.max(0.8, Math.min(1.5, Math.pow(Math.min(w.innerWidth / (withMap ? 780 : 300), w.innerHeight / 420), 0.7)));   // 縮めても小さくなりすぎず、広げても大きくなりすぎない
         d.documentElement.style.setProperty('--u', u.toFixed(3));
         map.invalidateSize();
+        relayout();
       };
       w.addEventListener('resize', fit);
-      fit();
+      w.addEventListener('pagehide', () => {
+        if (win !== w) return;   // 自分で閉じたときは、保存した状態を変えない
+        if (!unloading && !autoOpened) { keepOpen = false; saveOpt(); }   // PiP標準の閉じるボタンで閉じた：次回から自動で開き直さない
+        closeAll();
+      });
       d.addEventListener('pointerdown', () => { if (actx && actx.state === 'suspended') actx.resume(); }, { passive: true });
       mo = new MutationObserver(syncCur);
       mo.observe(cur, { childList: true, characterData: true, subtree: true });
-      syncCur();
+      mo2 = new MutationObserver(() => { hint.hidden = !sw.hidden; relayout(); });
+      mo2.observe(sw, { attributes: true, childList: true, characterData: true, subtree: true });
+      hint.hidden = !sw.hidden;
+      syncCur(); fit();
       btn.textContent = 'ベルスイッチPiPを閉じる';
+      if (!mode) { keepOpen = true; saveOpt(); }
     } catch (e) {
       if (win) closeAll();
-      if (!auto) alert('PiPを開けませんでした：' + (e && e.message ? e.message : e));
+      if (!mode) alert('PiPを開けませんでした：' + (e && e.message ? e.message : e));
     } finally { opening = false; }
   }
-  btn.onclick = () => { if (win) closeAll(); else open(false); };
+  // 再読み込み後の再開：ブラウザの制限で、操作なしには開けないことが多いため、開けなければ最初のクリック・タップ・キー操作で開く
+  const GEV = ['pointerdown', 'pointerup', 'keydown'];
+  const stopWait = () => GEV.forEach(ev => document.removeEventListener(ev, onGesture, true));
+  function onGesture() { stopWait(); if (keepOpen && !win) open('resume'); }
+  btn.onclick = () => {
+    stopWait();
+    if (win) { keepOpen = false; saveOpt(); closeAll(); } else open();
+  };
+  if (keepOpen && window.documentPictureInPicture) {
+    open('resume').then(() => { if (!win && keepOpen) GEV.forEach(ev => document.addEventListener(ev, onGesture, true)); });
+  }
+  const markUnload = () => { unloading = true; setTimeout(() => { unloading = false; }, 3000); };   // 再読み込みでPiPが閉じても、「閉じた」とは保存しない
+  window.addEventListener('beforeunload', markUnload);
+  window.addEventListener('pagehide', markUnload);
   // ブラウザから離れたら自動で開き、戻ってきたら（自動で開いたものは）閉じる
   function syncAuto() {
     saveOpt();
-    try { navigator.mediaSession.setActionHandler('enterpictureinpicture', chkAuto.checked ? () => open(true) : null); } catch (e) {}   // 対応ブラウザでは、タブを離れた時にChromeが呼ぶ
+    try { navigator.mediaSession.setActionHandler('enterpictureinpicture', chkAuto.checked ? () => open('auto') : null); } catch (e) {}   // 対応ブラウザでは、タブを離れた時にChromeが呼ぶ
   }
   chkAuto.addEventListener('change', syncAuto);
   chkMap.addEventListener('change', saveOpt);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (chkAuto.checked && !win) open(true); }
+    if (document.hidden) { if (chkAuto.checked && !win) open('auto'); }
     else if (win && autoOpened) closeAll();
   });
   syncAuto();
