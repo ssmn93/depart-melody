@@ -487,7 +487,8 @@ const items = L.featureGroup().addTo(map);
 const dot = L.divIcon({ className: 'rm-dot', iconSize: [16, 16], iconAnchor: [8, 8] });
 let pipBase = null, pipNoOsm = false;   // 別ウィンドウ表示中：一時的に切り替える前の背景地図／OSMを選べない状態
 const isOsm = i => /openstreetmap\.org/.test(BASES[i].url);
-let grab = null, grabBar = null;   // 長押しで「移動中」にした結節点 {ln, i}／「移動先をタップ」の案内
+let grab = null, grabBar = null, noClickUntil = 0;   // noClickUntil：置いた直後に続けて届くクリックを無視する期限
+   // 長押しで「移動中」にした結節点 {ln, i}／「移動先をタップ」の案内
 let base = 0, baseLayer, labelsOn = true, mode = null, sel = null, ready = false, timer;
 let stC = null, lnC = null;   // 駅・路線の一覧は、追加・削除のときだけ作り直す
 items.on('layeradd layerremove', () => { stC = lnC = null; });
@@ -711,6 +712,7 @@ function adopt(l, props) {
   l.feature = { type: 'Feature', properties: p };
   label(l);
   l.on('click', ev => {
+    if (Date.now() < noClickUntil) { L.DomEvent.stopPropagation(ev); return; }
     if (grab) { L.DomEvent.stopPropagation(ev); moveGrab(l instanceof L.Marker ? l.getLatLng() : ev.latlng); return; }   // 長押しした結節点の移動先
     if (splitLid) { L.DomEvent.stopPropagation(ev); splitClick(kind === 'station' ? l.getLatLng() : ev.latlng); return; }   // 駅の真上でも分割できる
     if (mode === 'line') { if (l instanceof L.Marker) addVertex(l.getLatLng()); return; }
@@ -1276,8 +1278,8 @@ map.on('moveend zoomend', () => { clearTimeout(bendT); bendT = setTimeout(drawBe
 // 駅や他の曲がり角の近くをタップすると、そこに吸着する。「やめる」ボタン・Escape・もう一度その点をタップで取り消し
 const LONG_MS = 450, LONG_MOVE_PX = 10;
 function endGrab() { const d = grab && grab.draft; grab = null; if (grabBar) grabBar.hidden = true; if (d) drawDraftDots(); buildHandles(); }
-function startGrab(ln, i, isDraft) {
-  grab = { ln, i, draft: !!isDraft };   // 案内のメニューは出さない。赤く大きくなった点が「移動中」の印
+function startGrab(ln, i, isDraft, h) {
+  grab = { ln, i, draft: !!isDraft, h };   // 案内のメニューは出さない。赤く大きくなった点が「移動中」の印
 }
 function moveGrab(ll) {
   if (!grab) return;
@@ -1301,6 +1303,54 @@ function applyHot(h) {   // 移動中の結節点を、赤く大きくする
   sv.style.transform += ' scale(1.9)';
   pg.setAttribute('fill', '#e60012'); pg.setAttribute('stroke', '#8a000d');
 }
+// 移動中の点を、指（ポインタ）の位置へ仮に動かす（確定はしない）
+function previewGrab(ll) {
+  const g = grab;
+  if (!g) return;
+  if (g.draft) {
+    if (g.i < draft.pts.length) { draft.pts[g.i] = ll; if (draft.line) draft.line.setLatLngs(draft.pts); drawDraftDots(); }
+  } else {
+    const arr = g.ln.getLatLngs();
+    if (g.i < arr.length) { arr[g.i] = ll; g.ln.setLatLngs(arr); }
+    if (g.h) g.h.setLatLng(ll);
+  }
+}
+// 長押しで「移動中」になったあと、指を離さずに動かしたら、点が指に付いてきて、指を離した位置に置く。
+// 指を動かさずに離したときは「移動中」のまま残り、次に地図をタップした位置に置く
+function beginFollow(x0, y0) {
+  const g = grab;
+  if (!g) return;
+  const wasDrag = map.dragging.enabled();
+  if (wasDrag) map.dragging.disable();   // 点を動かしている間は、地図は動かさない
+  let moved = false, last = null;
+  const off = () => {
+    ['pointermove', 'pointerup', 'pointercancel'].forEach(ev => document.removeEventListener(ev, ev === 'pointermove' ? mv : up, true));
+    if (wasDrag && !followOn) map.dragging.enable();
+  };
+  const mv = e => {
+    if (grab !== g) { off(); return; }
+    if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 8) return;
+    moved = true; last = map.mouseEventToLatLng(e); previewGrab(last);
+  };
+  const up = e => {
+    off();
+    if (grab === g && moved) { noClickUntil = Date.now() + 600; moveGrab(e.type === 'pointerup' ? map.mouseEventToLatLng(e) : last); }
+  };
+  ['pointermove', 'pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, ev === 'pointermove' ? mv : up, true));
+}
+// 「移動中」の間に地図をタップしたら、その位置に置く（Leafletのclickに頼らず、指を離した時点で直接判定する）
+{
+  const mc = map.getContainer();
+  let tapS = null;
+  mc.addEventListener('pointerdown', e => { tapS = grab ? { x: e.clientX, y: e.clientY, t: Date.now(), g: grab } : null; }, true);
+  mc.addEventListener('pointerup', e => {
+    const q = tapS; tapS = null;
+    if (!q || grab !== q.g || Date.now() - q.t > 600 || Math.hypot(e.clientX - q.x, e.clientY - q.y) > 10) return;
+    if (e.target.closest && e.target.closest('.leaflet-control, .rm-mctl')) return;   // ズームボタンなどは除く
+    noClickUntil = Date.now() + 600;
+    moveGrab(map.mouseEventToLatLng(e));
+  }, true);
+}
 function bindLongPress(h, onLong) {
   const el = h.getElement();
   if (!el) return;
@@ -1309,7 +1359,7 @@ function bindLongPress(h, onLong) {
   el.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     h._held = false; stop(); x0 = e.clientX; y0 = e.clientY;
-    t = setTimeout(() => { t = 0; h._held = true; if (navigator.vibrate) navigator.vibrate(30); if (h.dragging) h.dragging.disable(); onLong(); }, LONG_MS);
+    t = setTimeout(() => { t = 0; h._held = true; if (navigator.vibrate) navigator.vibrate(30); if (h.dragging) h.dragging.disable(); onLong(); beginFollow(x0, y0); }, LONG_MS);
   });
   el.addEventListener('pointermove', e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > LONG_MOVE_PX) stop(); });
   ['pointerup', 'pointercancel'].forEach(ev => el.addEventListener(ev, stop));
@@ -1331,10 +1381,10 @@ function buildHandles() {
       const h = L.marker(ll, { draggable: true, icon: triIcon(dirAngle(a, i), HANDLE_PX, '#ffffff', '#3f7aa1'), zIndexOffset: 1000 });
       h.on('drag', () => { const arr = ln.getLatLngs(); arr[i] = h.getLatLng(); ln.setLatLngs(arr); });
       h.on('dragend', () => endVertex(ln, i, h.getLatLng()));
-      h.on('add', () => bindLongPress(h, () => { if (grab && grab.ln === ln && grab.i === i) endGrab(); else { startGrab(ln, i); applyHot(h); } }));   // 移動中の点をもう一度長押しすると取り消し
+      h.on('add', () => bindLongPress(h, () => { if (grab && grab.ln === ln && grab.i === i) endGrab(); else { startGrab(ln, i, false, h); applyHot(h); } }));   // 移動中の点をもう一度長押しすると取り消し
       h.on('click', () => {
         if (h._held) { h._held = false; return; }   // 長押しの指を離したときのクリックは無視する
-        if (!grab) return;
+        if (Date.now() < noClickUntil || !grab) return;
         if (grab.ln === ln && grab.i === i) endGrab(); else moveGrab(h.getLatLng());   // 同じ点なら取り消し、別の曲がり角なら重ねる
       });
       h.on('dblclick', e => {
@@ -1375,6 +1425,7 @@ function placeStation(ll) {
   changed();
 }
 map.on('click', e => {
+  if (Date.now() < noClickUntil) return;   // 置いた直後に続けて届くクリックは無視する
   if (grab) { moveGrab(e.latlng); return; }
   if (splitLid) { splitClick(e.latlng); return; }
   if (mode === 'station') placeStation(snapStation(e.latlng));
