@@ -130,7 +130,7 @@
       <button type="button" id="rm-clear">全消去</button>
       <input type="file" id="rm-file" accept=".geojson,.json,application/geo+json,application/json" hidden>
     </div>
-    <div id="rm-hint">駅はドラッグで移動できます（つながった路線も追従）。路線をクリックすると曲がり角が表示され、ドラッグで移動できます。選択中の路線は、線上の好きな位置をクリックするか、辺の中央の小さな点をドラッグすると曲がり角を追加でき、曲がり角のダブルクリックで削除できます。路線を引くときや曲がり角を動かすときは、既存の駅や曲がり角の近く（約8〜12px以内）に吸着して同じ位置に重ねられます（描画中にAltキーを押しながらクリックすると吸着しません）。駅を置くモードで既存の駅をクリックすると、同じ位置に駅を重ねて置けます（重なった駅は、クリックするたびに選択が切り替わります）。削除モードで路線をクリックすると、路線全体ではなく、クリックした区間（駅・他の路線との接点・線の端などの結節点の間）だけが削除されます。</div>
+    <div id="rm-hint">駅はドラッグで移動できます（つながった路線も追従）。路線をクリックすると曲がり角が表示され、ドラッグで移動できます。選択中の路線は、線上の好きな位置をクリックするか、辺の中央の小さな点をドラッグすると曲がり角を追加でき、曲がり角のダブルクリックで削除できます。路線を引くときや曲がり角を動かすときは、既存の駅や曲がり角の近く（約8〜12px以内）に吸着して同じ位置に重ねられます（描画中にAltキーを押しながらクリックすると吸着しません）。駅を置くモードで既存の駅をクリックすると、同じ位置に駅を重ねて置けます（重なった駅は、クリックするたびに選択が切り替わります）。削除モードで路線をクリックすると、路線全体ではなく、クリックした区間（駅・他の路線との接点・線の端などの結節点の間）だけが削除されます。スマートフォンなどでは、結節点（白い三角）を長押しすると赤く大きくなり、そのあと移動先を1回タップするとそこへ移動します（駅や他の曲がり角の近くなら吸着）。</div>
     <div id="rm-wrap"><div id="railmap"></div></div>
     <div id="rm-stat"></div>
     <div id="rm-panel" hidden>
@@ -488,6 +488,7 @@ const items = L.featureGroup().addTo(map);
 const dot = L.divIcon({ className: 'rm-dot', iconSize: [16, 16], iconAnchor: [8, 8] });
 let pipBase = null, pipNoOsm = false;   // 別ウィンドウ表示中：一時的に切り替える前の背景地図／OSMを選べない状態
 const isOsm = i => /openstreetmap\.org/.test(BASES[i].url);
+let grab = null, grabBar = null;   // 長押しで「移動中」にした結節点 {ln, i}／「移動先をタップ」の案内
 let base = 0, baseLayer, labelsOn = true, mode = null, sel = null, ready = false, timer;
 let stC = null, lnC = null;   // 駅・路線の一覧は、追加・削除のときだけ作り直す
 items.on('layeradd layerremove', () => { stC = lnC = null; });
@@ -738,6 +739,7 @@ function adopt(l, props) {
   l.feature = { type: 'Feature', properties: p };
   label(l);
   l.on('click', ev => {
+    if (grab) { L.DomEvent.stopPropagation(ev); moveGrab(l instanceof L.Marker ? l.getLatLng() : ev.latlng); return; }   // 長押しした結節点の移動先
     if (splitLid) { L.DomEvent.stopPropagation(ev); splitClick(kind === 'station' ? l.getLatLng() : ev.latlng); return; }   // 駅の真上でも分割できる
     if (mode === 'line') { if (l instanceof L.Marker) addVertex(l.getLatLng()); return; }
     if (mode === 'station') { if (kind === 'station') placeStation(l.getLatLng()); return; }   // 既存の駅の上にも、同じ位置に駅を重ねて置ける
@@ -1154,7 +1156,7 @@ const handles = L.layerGroup().addTo(map);
 const bends = L.layerGroup().addTo(map);   // 選択されていない路線の曲がり角（路線の色を少し濃くした小さな四角）
 const BEND_SHADE = 0.9;                    // 1に近いほど路線の色に近く、小さいほど濃くなる
 const BEND_PX = 9;                         // 曲がり角の三角形の大きさ(px)
-const HANDLE_PX = 16;                      // 編集用ハンドル（三角形）の大きさ(px)
+const HANDLE_PX = matchMedia('(pointer: coarse)').matches ? 26 : 16;                      // 編集用ハンドル（三角形）の大きさ(px)
 // 曲がり角での進行方向（下り＝路線を描いた向き）を、画面上の角度(度、右向き=0、時計回りが正)で返す。
 // 曲がり角では、手前の辺と先の辺の向きの中間を向く
 function dirAngle(a, i) {
@@ -1284,10 +1286,55 @@ function drawBends() {
 }
 let bendT;   // 地図を動かしたりズームしたりした後に、画面内の折れ曲がりを描き直す
 map.on('moveend zoomend', () => { clearTimeout(bendT); bendT = setTimeout(drawBends, 150); });
+// スマホ向け：結節点（編集用の三角）を長押しすると「移動中」（赤く大きく表示）になり、そのあと移動先を1回タップすると、そこへ移動する。
+// 駅や他の曲がり角の近くをタップすると、そこに吸着する。「やめる」ボタン・Escape・もう一度その点をタップで取り消し
+const LONG_MS = 450, LONG_MOVE_PX = 10;
+function endGrab() { grab = null; if (grabBar) grabBar.hidden = true; buildHandles(); }
+function startGrab(ln, i) {
+  grab = { ln, i };
+  if (!grabBar) {
+    grabBar = document.createElement('div');
+    grabBar.style.cssText = 'position:absolute;left:50%;transform:translateX(-50%);bottom:28px;z-index:1400;display:flex;gap:8px;align-items:center;background:#ffffff;border:1px solid #8a96a3;border-radius:8px;padding:6px 10px;font-size:13px;color:#222222;box-shadow:0 1px 6px rgba(0,0,0,0.3)';
+    const t = document.createElement('span'); t.textContent = '移動先をタップ（地図は動かせます）';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'やめる'; b.onclick = endGrab;
+    grabBar.append(t, b);
+    L.DomEvent.disableClickPropagation(grabBar);
+    map.getContainer().appendChild(grabBar);
+  }
+  grabBar.hidden = false;
+}
+function moveGrab(ll) {
+  if (!grab) return;
+  const { ln, i } = grab;
+  grab = null; grabBar.hidden = true;
+  if (i < ln.getLatLngs().length) endVertex(ln, i, ll); else buildHandles();   // 吸着して移動し、ハンドルを作り直して保存する
+}
+function applyHot(h) {   // 移動中の結節点を、赤く大きくする
+  const el = h.getElement(), sv = el && el.querySelector('svg'), pg = sv && sv.querySelector('polygon');
+  if (!pg) return;
+  sv.style.transform += ' scale(1.9)';
+  pg.setAttribute('fill', '#e60012'); pg.setAttribute('stroke', '#8a000d');
+}
+function bindLongPress(h, onLong) {
+  const el = h.getElement();
+  if (!el) return;
+  let t = 0, x0 = 0, y0 = 0;
+  const stop = () => { clearTimeout(t); t = 0; };
+  el.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    h._held = false; stop(); x0 = e.clientX; y0 = e.clientY;
+    t = setTimeout(() => { t = 0; h._held = true; if (navigator.vibrate) navigator.vibrate(30); if (h.dragging) h.dragging.disable(); onLong(); }, LONG_MS);
+  });
+  el.addEventListener('pointermove', e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > LONG_MOVE_PX) stop(); });
+  ['pointerup', 'pointercancel'].forEach(ev => el.addEventListener(ev, stop));
+  el.addEventListener('contextmenu', e => e.preventDefault());   // 長押しのメニューを出さない
+}
+document.addEventListener('keydown', e => { if (grab && e.key === 'Escape') endGrab(); });
 function buildHandles() {
   handles.clearLayers();
   drawBends();
   const targets = handleTargets();
+  if (grab && !targets.includes(grab.ln)) { grab = null; if (grabBar) grabBar.hidden = true; }   // 路線の選択やモードが変わったら、移動中を解除する
   if (!targets.length) return;
   const nearSt = stGrid(stations().map(s => mp(s.getLatLng())));
   targets.forEach(ln => {
@@ -1297,18 +1344,26 @@ function buildHandles() {
       const h = L.marker(ll, { draggable: true, icon: triIcon(dirAngle(a, i), HANDLE_PX, '#ffffff', '#3f7aa1'), zIndexOffset: 1000 });
       h.on('drag', () => { const arr = ln.getLatLngs(); arr[i] = h.getLatLng(); ln.setLatLngs(arr); });
       h.on('dragend', () => endVertex(ln, i, h.getLatLng()));
+      h.on('add', () => bindLongPress(h, () => { startGrab(ln, i); applyHot(h); }));
+      h.on('click', () => {
+        if (h._held) { h._held = false; return; }   // 長押しの指を離したときのクリックは無視する
+        if (!grab) return;
+        if (grab.ln === ln && grab.i === i) endGrab(); else moveGrab(h.getLatLng());   // 同じ点なら取り消し、別の曲がり角なら重ねる
+      });
       h.on('dblclick', e => {
         L.DomEvent.stop(e);
         const arr = ln.getLatLngs();
         if (arr.length > 2) { arr.splice(i, 1); ln.setLatLngs(arr); buildHandles(); changed(); }
       });
       handles.addLayer(h);
+      if (grab && grab.ln === ln && grab.i === i) applyHot(h);
     });
     for (let i = 0; i < a.length - 1; i++) {
       const m = L.marker(L.latLng((a[i].lat + a[i + 1].lat) / 2, (a[i].lng + a[i + 1].lng) / 2), { draggable: true, icon: mIcon, zIndexOffset: 900 });
       m.on('dragstart', () => { const arr = ln.getLatLngs(); arr.splice(i + 1, 0, m.getLatLng()); ln.setLatLngs(arr); });
       m.on('drag', () => { const arr = ln.getLatLngs(); arr[i + 1] = m.getLatLng(); ln.setLatLngs(arr); });
       m.on('dragend', () => endVertex(ln, i + 1, m.getLatLng()));
+      m.on('add', () => bindLongPress(m, () => { const arr = ln.getLatLngs(); arr.splice(i + 1, 0, m.getLatLng()); ln.setLatLngs(arr); startGrab(ln, i + 1); buildHandles(); }));
       handles.addLayer(m);
     }
   });
@@ -1333,6 +1388,7 @@ function placeStation(ll) {
   changed();
 }
 map.on('click', e => {
+  if (grab) { moveGrab(e.latlng); return; }
   if (splitLid) { splitClick(e.latlng); return; }
   if (mode === 'station') placeStation(snapStation(e.latlng));
   else if (mode === 'line') addVertex(snapVertex(e.latlng, null, -1, e.originalEvent && e.originalEvent.altKey));
