@@ -118,10 +118,8 @@
       <button type="button" data-rm="remove" title="クリックした駅を削除。路線は、クリックした辺（隣り合う曲がり角の間）だけを削除します">削除</button>
       <select id="rm-lsel" title="路線を引くとき、新しい路線にするか、既存路線の続き（延伸）にするかを選びます"><option value="">新規路線</option></select>
       <input type="color" id="rm-color" value="#e60012" title="新規路線の色">
-      <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:14px" title="路線を引くとき、クリックした点を近くの線路・道路の上へ移して置きます（より近いほう。差が小さいときは線路）。外すと、クリックした位置にそのまま置きます"><input type="checkbox" id="rm-follow" checked>鉄道・道路上に置く</label>
       <button type="button" id="rm-fin" hidden>線を確定</button>
       <button type="button" id="rm-cancel" hidden>描画を取消</button>
-      <span id="rm-lay" style="font-size:12px;color:#555566"></span>
     </div>
     <div class="rm-bar">
       <button type="button" id="rm-labels">駅名表示：ON</button>
@@ -717,7 +715,7 @@ function adopt(l, props) {
     if (Date.now() < noClickUntil) { L.DomEvent.stopPropagation(ev); return; }
     if (grab) { L.DomEvent.stopPropagation(ev); moveGrab(l instanceof L.Marker ? l.getLatLng() : ev.latlng); return; }   // 長押しした結節点の移動先
     if (splitLid) { L.DomEvent.stopPropagation(ev); splitClick(kind === 'station' ? l.getLatLng() : ev.latlng); return; }   // 駅の真上でも分割できる
-    if (mode === 'line') { if (l instanceof L.Marker) layClick(l.getLatLng(), !!(ev.originalEvent && ev.originalEvent.altKey), true); return; }
+    if (mode === 'line') { if (l instanceof L.Marker) addVertex(l.getLatLng()); return; }
     if (mode === 'station') { if (kind === 'station') placeStation(l.getLatLng()); return; }   // 既存の駅の上にも、同じ位置に駅を重ねて置ける
     L.DomEvent.stopPropagation(ev);
     if (mode === 'remove') { if (kind === 'line') removeSection(l, ev.latlng); else { items.removeLayer(l); if (sel === l) select(null); buildHandles(); changed(); } }
@@ -1157,7 +1155,6 @@ function syncButtons() {
 }
 function clearRub() { if (draft.rub) { map.removeLayer(draft.rub); draft.rub = null; } }
 function clearDraft() {
-  layGen++; layStat('');   // 取得中の経路は捨てる
   if (draft.line) map.removeLayer(draft.line);
   clearRub();
   if (grab && grab.draft) { grab = null; if (grabBar) grabBar.hidden = true; }
@@ -1186,107 +1183,6 @@ function addVertex(ll) {
   drawDraftDots();
   $('rm-fin').hidden = $('rm-cancel').hidden = false;
   queueSave();
-}
-// ---------- 鉄道・道路の上に置く ----------
-// 路線を引くモードでクリックした点を、近くの線路（OpenStreetMapの鉄道データをOverpass APIで取得）または道路（OSRMのnearest）の上へ移して置く。
-// 線路と道路の両方が近いときは、より近いほう（差が小さいときは線路）。どちらも近くにないときは、クリックした位置にそのまま置く
-// 「鉄道・道路上に置く」のチェックを外すと、常にクリックした位置にそのまま置く。駅・曲がり角に吸着したときは、その位置のまま（Altキーを押しながらのクリックは、従来どおり吸着を切る）
-let layGen = 0, layQ = Promise.resolve(), layPrev = null;
-const layStat = t => { const e = $('rm-lay'); if (e) e.textContent = t || ''; };
-const lay = fn => { layQ = layQ.then(fn).catch(e => console.error(e)); return layQ; };   // クリックの順番どおりに、1つずつ処理する
-try { const v = localStorage.getItem('railFollow'); if (v === 'none') $('rm-follow').checked = false; } catch (e) {}   // 初期はオン
-$('rm-follow').onchange = () => { try { localStorage.setItem('railFollow', $('rm-follow').checked ? 'auto' : 'none'); } catch (e) {} };
-const followTol = () => Math.max(30, 24 * 156543.03392 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, map.getZoom()));   // 線路・道から外れていても移す距離（m）。約24px
-const railCache = [];
-async function fetchRail(s, w, n, e) {   // 範囲内の線路（way）を取得する。広めに取って、近くの続きのクリックでは再利用する
-  const hit = railCache.find(c => c.s <= s && c.w <= w && c.n >= n && c.e >= e);
-  if (hit) return hit.ways;
-  const pl = 0.01 + (n - s) * 0.25, pg = 0.01 + (e - w) * 0.25, S = s - pl, W = w - pg, N = n + pl, E = e + pg;
-  const q = '[out:json][timeout:20];way["railway"~"^(rail|light_rail|subway|tram|narrow_gauge|monorail)$"]["service"!~"^(yard|siding|crossover|spur)$"](' + [S, W, N, E].map(v => v.toFixed(5)).join(',') + ');out geom;';
-  let ways = null, err = null;
-  for (const url of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
-    try {
-      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 25000);
-      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
-      clearTimeout(tm);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      ways = (await r.json()).elements.filter(x => x.type === 'way' && x.geometry);
-      break;
-    } catch (e2) { err = e2; }
-  }
-  if (!ways) throw err || new Error('線路データを取得できません');
-  railCache.push({ s: S, w: W, n: N, e: E, ways });
-  if (railCache.length > 6) railCache.shift();
-  return ways;
-}
-// 取得済みの線路の上で、llに最も近い点と距離（m）
-function nearestOnRail(ways, ll) {
-  const p = mp(ll);
-  let best = null;
-  ways.forEach(w => {
-    for (let k = 0; k < w.geometry.length - 1; k++) {
-      const g1 = w.geometry[k], g2 = w.geometry[k + 1];
-      if (!g1 || !g2) continue;
-      const c = L.LineUtil.closestPointOnSegment(p, mp(L.latLng(g1.lat, g1.lon)), mp(L.latLng(g2.lat, g2.lon))), d = c.distanceTo(p);
-      if (!best || d < best.m) best = { m: d, c };
-    }
-  });
-  if (!best) return null;
-  const q = L.CRS.EPSG3857.unproject(best.c);
-  return { ll: q, d: q.distanceTo(ll) };
-}
-async function railSnap(ll) { return nearestOnRail(await fetchRail(ll.lat, ll.lng, ll.lat, ll.lng), ll); }
-async function roadSnap(ll) {   // 道路の上で、llに最も近い点（OSRMのnearest）
-  const q = '/nearest/v1/driving/' + ll.lng + ',' + ll.lat + '?number=1';
-  let err = null;
-  for (const base of ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org']) {
-    try {
-      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 15000);
-      const r = await fetch(base + q, { signal: ctl.signal });
-      clearTimeout(tm);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json();
-      if (j.code !== 'Ok' || !j.waypoints || !j.waypoints.length) { err = new Error(j.code || '道路なし'); continue; }
-      const wp = j.waypoints[0];
-      return { ll: L.latLng(wp.location[1], wp.location[0]), d: wp.distance };
-    } catch (e2) { err = e2; }
-  }
-  throw err || new Error('道路データを取得できません');
-}
-// 線路・道路の近くなら、その上の点を返す。近くになければnull。どちらの取得も失敗したときは例外
-async function snapToNetwork(ll, tol) {
-  const [r, d] = await Promise.allSettled([railSnap(ll), roadSnap(ll)]);
-  const rail = r.status === 'fulfilled' && r.value && r.value.d <= tol ? r.value : null;
-  const road = d.status === 'fulfilled' && d.value && d.value.d <= tol ? d.value : null;
-  if (!rail && !road && r.status === 'rejected' && d.status === 'rejected') throw r.reason;
-  if (rail && (!road || rail.d <= road.d + 5)) return rail.ll;   // 差が小さいときは線路を優先
-  return road ? road.ll : null;
-}
-// 路線を引くモードのクリック。alt＝駅・曲がり角に吸着しない。exact＝位置を変えずに使う（駅をクリックしたとき）
-function layClick(ll, alt, exact) {
-  const px = q => map.latLngToContainerPoint(q), now = Date.now();
-  const target = exact ? ll : snapVertex(ll, null, -1, alt), snapped = !!exact || target !== ll;
-  const follow = $('rm-follow').checked && !snapped, gen = layGen;   // 駅・曲がり角に吸着したときは、その位置のまま
-  const dup = !!layPrev && now - layPrev.t < 700 && px(ll).distanceTo(px(layPrev.ll)) <= 4;   // ダブルクリックの2回目
-  layPrev = { ll, t: now };
-  lay(async () => {
-    if (gen !== layGen) return;
-    const last = draft.pts[draft.pts.length - 1];
-    if (dup && last) { addVertex(last); return; }   // 2回目は、従来どおり同じ位置に重ねる（確定時に取り除かれる）
-    let pos = target;
-    if (follow) {
-      try {
-        layStat('線路・道路を検索中…');
-        const q = await snapToNetwork(target, followTol());
-        if (gen !== layGen) return;
-        if (q) { pos = q; layStat(''); } else layStat('線路や道路の近くではないため、そのまま置きました');
-      } catch (e) {
-        if (gen !== layGen) return;
-        layStat('線路・道路を取得できなかったため、そのまま置きました（' + (e && e.message ? e.message : e) + '）');
-      }
-    } else layStat('');
-    if (gen === layGen) addVertex(pos);
-  });
 }
 function finishLine(fromDbl) {
   const px = p => map.latLngToContainerPoint(p);
@@ -1519,7 +1415,7 @@ function setMode(m) {
   buildHandles(); syncButtons();
 }
 document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => setMode(b.dataset.rm));
-$('rm-fin').onclick = () => lay(() => finishLine(false));
+$('rm-fin').onclick = () => finishLine(false);
 $('rm-lsel').onchange = () => { if (draft.line) draft.line.setStyle({ color: drawColor() }); };
 $('rm-cancel').onclick = clearDraft;
 function placeStation(ll) {
@@ -1533,10 +1429,10 @@ map.on('click', e => {
   if (grab) { moveGrab(e.latlng); return; }
   if (splitLid) { splitClick(e.latlng); return; }
   if (mode === 'station') placeStation(snapStation(e.latlng));
-  else if (mode === 'line') layClick(e.latlng, !!(e.originalEvent && e.originalEvent.altKey));
+  else if (mode === 'line') addVertex(snapVertex(e.latlng, null, -1, e.originalEvent && e.originalEvent.altKey));
   else select(null);
 });
-map.on('dblclick', () => { if (mode === 'line') lay(() => finishLine(true)); });
+map.on('dblclick', () => { if (mode === 'line') finishLine(true); });
 map.on('mousemove', e => {
   if (mode !== 'line' || !draft.pts.length) return;
   if (!draft.rub) draft.rub = L.polyline([], { color: '#888', weight: 2, dashArray: '4 6', interactive: false }).addTo(map);
@@ -1544,7 +1440,7 @@ map.on('mousemove', e => {
 });
 document.addEventListener('keydown', e => {
   if (mode !== 'line' || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-  if (e.key === 'Escape') clearDraft(); else if (e.key === 'Enter') lay(() => finishLine());
+  if (e.key === 'Escape') clearDraft(); else if (e.key === 'Enter') finishLine();
 });
 $('rm-labels').onclick = () => { labelsOn = !labelsOn; syncButtons(); queueSave(); };
 function download(obj, suffix) {
