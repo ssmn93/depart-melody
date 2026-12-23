@@ -553,7 +553,7 @@ function alongLine(pts, ll) {
 }
 // 駅が路線に乗り入れているか（駅が路線の線上にあるか）。距離はメルカトル座標(m)で判定
 const mp = ll => L.CRS.EPSG3857.project(ll);
-const dist = { line: 20, stn: 40 };   // 乗り入れ判定の距離(m)（固定）：路線の線から／その路線の駅から
+const dist = { line: 2 };   // 乗り入れ判定の距離(m)（固定）：駅が路線の線上にぴったり乗っている（駅を置くとき線上に吸着した）路線だけを乗り入れ路線とする
 function segDist(p, ln) {
   const a = ln.getLatLngs().map(mp);
   let d = Infinity;
@@ -572,22 +572,18 @@ function updateLineInfo() {
   const lid = sel.feature.properties.lid;
   $('rm-lineinfo').textContent = '駅数：' + lineStations(lid).length + '　／　路線の長さ：' + fmtLen(lineLen(lid));
 }
-// 路線の線が近くを通る路線
+// 駅が線上にぴったり乗っている路線
 function geomServes(st) {
   const ll = st.getLatLng(), p = mp(ll), k = Math.cos(ll.lat * Math.PI / 180), set = new Set();
   lines().forEach(l => { if (segDist(p, l) * k <= dist.line) set.add(l.feature.properties.lid); });
   return set;
 }
-// 乗り入れ路線：「指定距離内に路線の線がある」または「指定距離内にその路線の駅がある」
-function serves(st) {
-  const set = geomServes(st), ll = st.getLatLng();
-  stations().forEach(o => {
-    if (o === st || o.getLatLng().distanceTo(ll) > dist.stn) return;
-    o.feature.properties.platforms.forEach(q => q.routes.forEach(r => { if (r.line) set.add(r.line); }));
-  });
-  const ok = new Set(lineList().map(x => x.lid));
-  return new Set([...set].filter(x => ok.has(x)));
-}
+// 乗り入れ路線：その駅（1つの駅の印）が線上にぴったり乗っている路線。他の駅の路線は引き継がない（路線ごとに駅を置く）
+const serves = st => { const ok = new Set(lineList().map(x => x.lid)); return new Set([...geomServes(st)].filter(x => ok.has(x))); };
+// 駅名が同じ駅は、同じ駅として扱う（路線ごとに置いた駅の印を、1つの駅にまとめる）
+const skey = s => { const n = (s.feature.properties.name || '').trim(); return n ? eki(n) : 'uid:' + s.feature.properties.uid; };
+const sameStations = s => { const k = skey(s); return stations().filter(x => skey(x) === k); };
+const ownerOf = id => stations().find(x => x.feature.properties.platforms.some(q => q.id === id));   // そのホームを持つ駅の印
 // 駅を置く／動かしたとき、路線の近く(約12px以内)なら線上にぴったり吸着させる
 function snapStation(ll) {
   const p = mp(ll);
@@ -855,14 +851,15 @@ function select(l) {
   $('rm-pcolor').hidden = st;
   if (!st) $('rm-pcolor').value = p.color;
   $('rm-plats').hidden = !st;
-  $('rm-addp').hidden = !st;
-  if (st) renderPlats();
+  $('rm-addp').hidden = true;   // ホームの追加は、路線ごとの欄にある
+  if (st) { selGrp = sameStations(l); renderPlats(); }
 }
+let selGrp = [];   // 駅を選んだ時点の、同じ駅名の駅（名前を変えても、同じ駅としてまとめて変える）
 $('rm-name').oninput = () => {
   if (!sel) return;
   const p = sel.feature.properties, v = $('rm-name').value;
   if (p.kind === 'line') lines().filter(l => l.feature.properties.lid === p.lid).forEach(l => { l.feature.properties.name = v; label(l); });
-  else { p.name = v; label(sel); }
+  else { if (!selGrp.includes(sel)) selGrp.push(sel); selGrp.forEach(x => { x.feature.properties.name = v; label(x); }); }
   changed();
 };
 $('rm-pcolor').oninput = () => {
@@ -872,29 +869,23 @@ $('rm-pcolor').oninput = () => {
   queueSave();
 };
 $('rm-del').onclick = () => { if (!sel) return; items.removeLayer(sel); select(null); buildHandles(); changed(); };
-$('rm-addp').onclick = () => {
-  if (!sel) return;
-  const p = sel.feature.properties, sv = serves(sel), l0 = lineList().find(x => sv.has(x.lid));
+function addPlatform(m) {
+  const p = m.feature.properties, sv = serves(m), l0 = lineList().find(x => sv.has(x.lid));
   const nq = cleanPl({ no: String(p.platforms.length + 1), routes: l0 ? [{ line: l0.lid, dir: 'both', type: 'main' }] : [] });
   if (mainClash(p.platforms, nq, null)) nq.routes.forEach(r => { r.type = 'sub'; });
   p.platforms.push(nq);
   renderPlats(); changed();
-};
+}
+$('rm-addp').onclick = () => { if (sel) addPlatform(sel); };
 function mk(opts, val, cb) {
   const s = document.createElement('select');
   opts.forEach(([v, t, dis]) => { const o = new Option(t, v); o.disabled = !!dis; s.add(o); });
   s.value = val; s.onchange = () => cb(s.value);
   return s;
 }
-function renderPlats() {
-  const box = $('rm-plats'), st = sel.feature.properties;
-  box.textContent = '';
-  const sv = serves(sel);
-  if (!sv.size) {
-    const n = document.createElement('div');
-    n.textContent = 'この駅に乗り入れる路線がありません。路線の線から' + dist.line + 'm以内、またはその路線の駅から' + dist.stn + 'm以内に駅を置くと選べます（路線を引くとき駅をクリックして接続しても構いません）。';
-    box.append(n);
-  }
+// 1つの駅の印（m）のホームの一覧と、編集欄
+function platCards(box, m) {
+  const st = m.feature.properties, sv = serves(m);
   st.platforms.forEach(q => {
     const card = document.createElement('div'), r1 = document.createElement('div'), r2 = document.createElement('div');
     card.className = 'rm-card';
@@ -906,7 +897,7 @@ function renderPlats() {
     del.onclick = () => { st.platforms = st.platforms.filter(x => x !== q); renderPlats(); changed(); };
     const opn = document.createElement('button');
     opn.type = 'button'; opn.textContent = 'このホームを開く'; opn.title = '駅メロ操作のスイッチを、このホームで表示します';
-    opn.onclick = () => openPlatform(sel, q);
+    opn.onclick = () => openPlatform(m, q);
     const pi = st.platforms.indexOf(q);
     const mv = d => {
       const j = pi + d;
@@ -1014,6 +1005,38 @@ function renderPlats() {
       row.append(lb, f, pick, stt, off); card.append(row);
     });
     box.append(card);
+  });
+}
+
+// 駅をクリックしたときの画面：同じ駅名の駅（路線ごとに置いた印）をまとめて、路線ごとにホームを表示する
+function renderPlats() {
+  const box = $('rm-plats');
+  box.textContent = '';
+  if (!sel) return;
+  const nm = lid => (lineInfo(lid) || {}).name || '?';
+  [sel].concat(sameStations(sel).filter(x => x !== sel)).forEach(m => {
+    const sec = document.createElement('div'), hd = document.createElement('div'), bar = document.createElement('div');
+    sec.style.cssText = 'border-left:4px solid ' + (m === sel ? '#3f7aa1' : '#b9c0c9') + ';padding-left:8px;margin:8px 0';
+    const sv = [...serves(m)];
+    hd.textContent = (sv.length ? sv.map(nm).join('・') : '路線なし') + (m === sel ? '（選択中の駅）' : '');
+    hd.style.fontWeight = '600';
+    const add = document.createElement('button');
+    add.type = 'button'; add.textContent = 'ホームを追加'; add.onclick = () => addPlatform(m);
+    bar.append(add);
+    if (m !== sel) {
+      const pick = document.createElement('button');
+      pick.type = 'button'; pick.textContent = 'この駅の印を選択'; pick.title = '地図上の、この路線の駅の印を選択します（移動・削除などの対象になります）';
+      pick.onclick = () => select(m);
+      bar.append(pick);
+    }
+    sec.append(hd, bar);
+    if (!sv.length) {
+      const n = document.createElement('div');
+      n.textContent = 'この駅の印は、どの路線の線上にもありません。路線の線上にぴったり置くと、その路線のホームを選べます（駅を置くとき、路線の近くなら線上に吸着します）。';
+      sec.append(n);
+    }
+    platCards(sec, m);
+    box.append(sec);
   });
 }
 
@@ -1695,17 +1718,15 @@ function updateNext() {
   const el = $('rm-next'), ce = $('cur');
   if (!cur) { el.textContent = ''; ce.textContent = ''; return; }
   const here = '現在: ' + eki(cur.s.feature.properties.name) + '　' + (cur.q.no || '?') + '番線';   // 表示は、そのときの cur から毎回作る
-  const name = 'st_' + cur.s.feature.properties.uid;
   const rows = [...$('use-list').querySelectorAll('.stationes')];
-  const i = rows.findIndex(r => [...r.querySelectorAll('input[type=radio]')].some(x => x.name === name));
+  const i = rows.findIndex(r => [...r.querySelectorAll('input[type=radio]')].some(x => x.value === cur.q.id));
   let txt = '', dist = '';
   if (i >= 0) {
     const nx = rows.slice(i + 1).find(r => r.querySelector('input[type=radio]:checked'));
     txt = '次駅：' + (nx ? nx.querySelector('h3').textContent : 'なし（終点）');
     // 位置情報を取得するたびに、次駅までの直線距離を更新する
     if (nx && lastPos) {
-      const uid = nx.querySelector('input[type=radio]:checked').name.slice(3);   // 先頭のラジオは非表示の空き枠（name無し）のことがあるので、選択中のものから取る
-      const ns = stations().find(x => x.feature.properties.uid === uid);
+      const ns = ownerOf(nx.querySelector('input[type=radio]:checked').value);   // 先頭のラジオは非表示の空き枠のことがあるので、選択中のものから取る
       if (ns) dist = '　次駅まであと' + Math.round(lastPos.ll.distanceTo(ns.getLatLng())).toLocaleString() + 'm';
     }
   }
@@ -1734,19 +1755,20 @@ function connNext(c, lid, dk) {
   const t = lid === c.a ? c.b : lid === c.b ? c.a : null;
   return t ? { lid: t, dk: c.map === 'flip' ? flipDk(dk) : dk } : null;
 }
-const stUid = r => r.s.feature.properties.uid;
+const stKey = r => skey(r.s);   // 駅名が同じ駅は同じ駅
+const atKey = c => { const s = stations().find(x => x.feature.properties.uid === c.at); return s ? skey(s) : null; };   // 接続駅（uid）と同じ駅名の駅
 // 路線lid・向きdkから、接続cidsを順にたどった駅の並び。つなげられなければ null（jsは接続の一覧）
 function buildRoute(lid, dk, cids, js = jointList()) {
   let rows = legRows(lid, dk), cl = lid, cd = dk, jIdx = -1;
   for (const cid of cids) {
     const c = js.find(x => x.id === cid), nx = c && connNext(c, cl, cd);
     if (!nx) return null;
-    const i = rows.findIndex(r => stUid(r) === c.at);
+    const ak = atKey(c), i = ak === null ? -1 : rows.findIndex(r => stKey(r) === ak);
     if (i < 0 || i <= jIdx || (i === 0 && jIdx < 0 && rows.length > 1)) return null;   // 起点の駅での乗り換えだけの行先は作らない（ただし登録駅が接続駅1つだけの路線は除く）
-    const next = legRows(nx.lid, nx.dk), j = next.findIndex(r => stUid(r) === c.at);
+    const next = legRows(nx.lid, nx.dk), j = next.findIndex(r => stKey(r) === ak);
     if (j < 0 || (j + 1 >= next.length && next.length > 1)) return null;   // 登録駅が接続駅1つだけの路線は、その駅で終わる並びとして許可
     const rest = next.slice(j + 1);
-    if (rest.some(r => rows.some(x => stUid(x) === stUid(r)))) return null;   // 同じ駅を2回通る並びは作らない
+    if (rest.some(r => rows.some(x => stKey(x) === stKey(r)))) return null;   // 同じ駅を2回通る並びは作らない
     const joint = Object.assign({}, rows[i], { pls: rows[i].pls.concat(next[j].pls.filter(q => !rows[i].pls.includes(q))), alt: next[j] });
     rows = rows.slice(0, i).concat([joint], rest);
     jIdx = i; cl = nx.lid; cd = nx.dk;
@@ -1786,8 +1808,16 @@ function renderConn() {
     row.append(L);
     if (i > 0) {
       const prev = cnDraft[i - 1].lid, S = document.createElement('select'), M = document.createElement('select');
-      stations().filter(s => cnHas(s, prev) && cnHas(s, g.lid)).forEach(s => S.add(new Option(eki(s.feature.properties.name), s.feature.properties.uid)));
-      if ([...S.options].some(o => o.value === g.at)) S.value = g.at; else g.at = S.value;
+      const seenK = new Set();   // 同じ駅名の駅は1つにまとめる（両方の路線のホームが、同じ駅名の駅のどこかにあればよい）
+      stations().forEach(s => {
+        const k = skey(s);
+        if (seenK.has(k)) return;
+        const gp = sameStations(s), rp = gp.find(x => cnHas(x, prev));
+        if (!rp || !gp.some(x => cnHas(x, g.lid))) return;
+        seenK.add(k); S.add(new Option(eki(rp.feature.properties.name), rp.feature.properties.uid));
+      });
+      const gk = atKey(g), opt = [...S.options].find(o => { const x = stations().find(y => y.feature.properties.uid === o.value); return x && skey(x) === gk; });
+      if (opt) { S.value = opt.value; g.at = opt.value; } else g.at = S.value;
       S.onchange = () => { g.at = S.value; };
       M.add(new Option('同じ向きに続く（下り→下り、上り→上り）', 'same'));
       M.add(new Option('反対向きに続く（下り→上り、上り→下り）', 'flip'));
@@ -1931,8 +1961,8 @@ function renderUse() {
     open.onclick = () => {
       const r = row.querySelector('input[type=radio]:checked');
       if (!r) { alert('ホームが選択されていません。'); return; }
-      const q = s.feature.properties.platforms.find(x => x.id === r.value);
-      if (q) openPlatform(s, q);
+      const o = ownerOf(r.value), q = o && o.feature.properties.platforms.find(x => x.id === r.value);   // ホームを持つ駅の印（直通で、別の路線の駅の印のホームのことがある）
+      if (q) openPlatform(o, q);
     };
     row.append(open);
     box.append(row);
@@ -1959,7 +1989,7 @@ const MIN_SWITCH_MS = 2000;  // ホームを切り替えたあと、次に切り
 const HYST_M = 20;           // 現在の駅より何m以上近くなったら切り替えるか（駅の中間での行き来を防ぐ）
 function candidates() {
   return [...$('use-list').querySelectorAll('input[type=radio]:checked')].map(r => {
-    const s = stations().find(x => x.feature.properties.uid === r.name.slice(3));
+    const s = ownerOf(r.value);   // ホームを持つ駅の印
     const q = s && s.feature.properties.platforms.find(x => x.id === r.value);
     return s && q ? { s, q } : null;
   }).filter(Boolean);
