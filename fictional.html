@@ -722,16 +722,9 @@ function adopt(l, props) {
     } else select(l);
   });
   if (kind === 'station') {
-    l.on('dragstart', () => { l._conn = connectedVerts(l); });
-    l.on('drag', () => {
-      const ll = l.getLatLng();
-      (l._conn || []).forEach(([ln, i]) => { const a = ln.getLatLngs(); a[i] = ll; ln.setLatLngs(a); });
-    });
+    // 駅をドラッグしても、つながっている路線の曲がり角は追従させない（駅の印だけが動く）
     l.on('dragend', () => {
-      const ll = snapStation(l.getLatLng());
-      l.setLatLng(ll);
-      (l._conn || []).forEach(([ln, i]) => { const a = ln.getLatLngs(); a[i] = ll; ln.setLatLngs(a); });
-      l._conn = null;
+      l.setLatLng(snapStation(l.getLatLng()));
       buildHandles(); changed(); if (sel === l) renderPlats();
     });
   }
